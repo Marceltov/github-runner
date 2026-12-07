@@ -40,7 +40,7 @@ committed.
 For the read-only token used by the
 [fallback selector action](README.md#never-get-stuck-on-an-offline-runner)
 (`RUNNER_CHECK_TOKEN`), see the
-[action's README](https://github.com/MarcelBruckner-Homelab/self-hosted-runner-selector#token).
+[action's README](https://github.com/Marceltov/self-hosted-runner-selector#token).
 
 ## `register.sh` reference
 
