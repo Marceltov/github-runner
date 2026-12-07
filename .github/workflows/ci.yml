@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: ShellCheck
+        run: shellcheck *.sh
+      - name: shfmt (settings in .editorconfig)
+        run: docker run --rm -v "$PWD":/mnt -w /mnt mvdan/shfmt:v3 -d *.sh

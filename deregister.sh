@@ -43,22 +43,43 @@ token=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --pattern) pattern="$2"; shift 2 ;;
-    --scope) scope="$2"; shift 2 ;;
-    --org) org="$2"; shift 2 ;;
-    --repo) repo="$2"; shift 2 ;;
-    --pat-name) pat_name="$2"; shift 2 ;;
-    --token) token="$2"; shift 2 ;;
-    --*) echo "Unknown argument: $1" >&2; exit 1 ;;
+    --pattern)
+      pattern="$2"; shift 2
+      ;;
+    --scope)
+      scope="$2"; shift 2
+      ;;
+    --org)
+      org="$2"; shift 2
+      ;;
+    --repo)
+      repo="$2"; shift 2
+      ;;
+    --pat-name)
+      pat_name="$2"; shift 2
+      ;;
+    --token)
+      token="$2"; shift 2
+      ;;
+    --*)
+      echo "Unknown argument: $1" >&2; exit 1
+      ;;
     *)
-      [[ -n "$name" ]] && { echo "Unexpected extra argument: $1" >&2; exit 1; }
-      name="$1"; shift 1 ;;
+      [[ -n "$name" ]] && {
+        echo "Unexpected extra argument: $1" >&2; exit 1
+      }
+      name="$1"; shift 1
+      ;;
   esac
 done
 
 usage="Usage: $0 <runner-name> | --pattern <regex> [--scope org|repo] [--org <ORG_NAME>] [--repo <owner>/<repo>] [--pat-name <VAR>] [--token <PAT>]"
-[[ -n "$name" && -n "$pattern" ]] && { echo "Pass either <name> or --pattern, not both." >&2; exit 1; }
-[[ -z "$name" && -z "$pattern" ]] && { echo "$usage" >&2; exit 1; }
+[[ -n "$name" && -n "$pattern" ]] && {
+  echo "Pass either <name> or --pattern, not both." >&2; exit 1
+}
+[[ -z "$name" && -z "$pattern" ]] && {
+  echo "$usage" >&2; exit 1
+}
 
 # Deregisters one runner by name: stops it locally if runners/<1> exists,
 # then verifies with GitHub and force-removes any lingering entry. Uses the
@@ -96,16 +117,26 @@ deregister_one() {
     return 1
   fi
   case "$t_scope" in
-    org)  [[ -z "$t_org" ]] && { echo "Missing --org <ORG_NAME> for --scope org" >&2; return 1; } ;;
-    repo) [[ -z "$t_repo" ]] && { echo "Missing --repo <owner>/<repo> for --scope repo" >&2; return 1; } ;;
-    *) echo "--scope must be 'org' or 'repo'" >&2; return 1 ;;
+    org) [[ -z "$t_org" ]] && {
+      echo "Missing --org <ORG_NAME> for --scope org" >&2; return 1
+    } ;;
+    repo) [[ -z "$t_repo" ]] && {
+      echo "Missing --repo <owner>/<repo> for --scope repo" >&2; return 1
+    } ;;
+    *)
+      echo "--scope must be 'org' or 'repo'" >&2; return 1
+      ;;
   esac
 
   if [[ -z "$t_token" ]]; then
-    [[ -f .env ]] || { echo "No $SCRIPT_DIR/.env found. Copy .env.example and set $pat_name, or pass --token." >&2; return 1; }
+    [[ -f .env ]] || {
+      echo "No $SCRIPT_DIR/.env found. Copy .env.example and set $pat_name, or pass --token." >&2; return 1
+    }
     t_token="$(grep -E "^${pat_name}=" .env | head -n1 | cut -d= -f2-)"
   fi
-  [[ -z "$t_token" ]] && { echo "No PAT found for '$pat_name' in $SCRIPT_DIR/.env (or pass --token directly). See .env.example." >&2; return 1; }
+  [[ -z "$t_token" ]] && {
+    echo "No PAT found for '$pat_name' in $SCRIPT_DIR/.env (or pass --token directly). See .env.example." >&2; return 1
+  }
 
   local api_base
   if [[ "$t_scope" == "org" ]]; then
@@ -133,9 +164,11 @@ for r in data.get('runners', []):
   fi
 
   echo "==> '${target}' is still registered on GitHub (id ${runner_id}) — the graceful self-deregister didn't complete. Removing via API."
-  curl -sf -X DELETE -H "Authorization: Bearer ${t_token}" -H "Accept: application/vnd.github+json" "${api_base}/${runner_id}" \
-    && echo "Removed." \
-    || { echo "Failed to remove runner ${runner_id} via API." >&2; return 1; }
+  if ! curl -sf -X DELETE -H "Authorization: Bearer ${t_token}" -H "Accept: application/vnd.github+json" "${api_base}/${runner_id}"; then
+    echo "Failed to remove runner ${runner_id} via API." >&2
+    return 1
+  fi
+  echo "Removed."
 }
 
 if [[ -n "$name" ]]; then
@@ -155,18 +188,32 @@ fi
 
 if [[ -n "$scope" ]]; then
   case "$scope" in
-    org)  [[ -z "$org" ]] && { echo "Missing --org <ORG_NAME> for --scope org" >&2; exit 1; }
-          api_base="https://api.github.com/orgs/${org}/actions/runners" ;;
-    repo) [[ -z "$repo" ]] && { echo "Missing --repo <owner>/<repo> for --scope repo" >&2; exit 1; }
-          api_base="https://api.github.com/repos/${repo}/actions/runners" ;;
-    *) echo "--scope must be 'org' or 'repo'" >&2; exit 1 ;;
+    org)
+      [[ -z "$org" ]] && {
+        echo "Missing --org <ORG_NAME> for --scope org" >&2; exit 1
+      }
+      api_base="https://api.github.com/orgs/${org}/actions/runners"
+      ;;
+    repo)
+      [[ -z "$repo" ]] && {
+        echo "Missing --repo <owner>/<repo> for --scope repo" >&2; exit 1
+      }
+      api_base="https://api.github.com/repos/${repo}/actions/runners"
+      ;;
+    *)
+      echo "--scope must be 'org' or 'repo'" >&2; exit 1
+      ;;
   esac
 
   if [[ -z "$token" ]]; then
-    [[ -f .env ]] || { echo "No $SCRIPT_DIR/.env found. Copy .env.example and set $pat_name, or pass --token." >&2; exit 1; }
+    [[ -f .env ]] || {
+      echo "No $SCRIPT_DIR/.env found. Copy .env.example and set $pat_name, or pass --token." >&2; exit 1
+    }
     token="$(grep -E "^${pat_name}=" .env | head -n1 | cut -d= -f2-)"
   fi
-  [[ -z "$token" ]] && { echo "No PAT found for '$pat_name' in $SCRIPT_DIR/.env (or pass --token directly). See .env.example." >&2; exit 1; }
+  [[ -z "$token" ]] && {
+    echo "No PAT found for '$pat_name' in $SCRIPT_DIR/.env (or pass --token directly). See .env.example." >&2; exit 1
+  }
 
   remote_names="$(curl -sf -H "Authorization: Bearer ${token}" -H "Accept: application/vnd.github+json" "${api_base}?per_page=100" \
     | python3 -c "
@@ -181,7 +228,7 @@ for r in data.get('runners', []):
   while IFS= read -r n; do
     [[ -z "$n" ]] && continue
     [[ " ${targets[*]:-} " =~ [[:space:]]${n}[[:space:]] ]] || targets+=("$n")
-  done <<< "$remote_names"
+  done <<<"$remote_names"
 fi
 
 if [[ ${#targets[@]} -eq 0 ]]; then
@@ -199,4 +246,6 @@ for t in "${targets[@]}"; do
   echo
 done
 
-[[ $failures -eq 0 ]] || { echo "${failures} runner(s) failed to deregister cleanly." >&2; exit 1; }
+[[ $failures -eq 0 ]] || {
+  echo "${failures} runner(s) failed to deregister cleanly." >&2; exit 1
+}
