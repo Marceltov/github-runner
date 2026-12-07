@@ -20,7 +20,7 @@
 # Deliberately does NOT touch images or build cache (no `system prune`)
 # — only running/stopped containers and unused networks are cleared, so
 # builds stay warm across jobs.
-set -uo pipefail   # not -e: best-effort cleanup must never fail the runner
+set -uo pipefail # not -e: best-effort cleanup must never fail the runner
 
 echo "==> job-completed-hook: clearing dind (DOCKER_HOST=${DOCKER_HOST:-unset}) before next job"
 

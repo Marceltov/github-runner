@@ -55,45 +55,91 @@ count=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --scope) scope="$2"; shift 2 ;;
-    --org) org="$2"; shift 2 ;;
-    --repo) repo="$2"; shift 2 ;;
-    --name) name="$2"; shift 2 ;;
-    --labels) labels="$2"; shift 2 ;;
-    --token) token="$2"; shift 2 ;;
-    --pat-name) pat_name="$2"; shift 2 ;;
-    --group) group="$2"; shift 2 ;;
-    --ephemeral) ephemeral="true"; shift 1 ;;
-    --image) image="$2"; shift 2 ;;
-    --count) count="$2"; shift 2 ;;
-    *) echo "Unknown argument: $1" >&2; exit 1 ;;
+    --scope)
+      scope="$2"; shift 2
+      ;;
+    --org)
+      org="$2"; shift 2
+      ;;
+    --repo)
+      repo="$2"; shift 2
+      ;;
+    --name)
+      name="$2"; shift 2
+      ;;
+    --labels)
+      labels="$2"; shift 2
+      ;;
+    --token)
+      token="$2"; shift 2
+      ;;
+    --pat-name)
+      pat_name="$2"; shift 2
+      ;;
+    --group)
+      group="$2"; shift 2
+      ;;
+    --ephemeral)
+      ephemeral="true"; shift 1
+      ;;
+    --image)
+      image="$2"; shift 2
+      ;;
+    --count)
+      count="$2"; shift 2
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2; exit 1
+      ;;
   esac
 done
 
-[[ -z "$scope" ]] && { echo "Missing --scope org|repo" >&2; exit 1; }
-[[ -z "$name" ]] && { echo "Missing --name <runner-name>" >&2; exit 1; }
-[[ -z "$labels" ]] && { echo "Missing --labels a,b,c" >&2; exit 1; }
-[[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "--name must contain only letters, digits, - and _" >&2; exit 1; }
+[[ -z "$scope" ]] && {
+  echo "Missing --scope org|repo" >&2; exit 1
+}
+[[ -z "$name" ]] && {
+  echo "Missing --name <runner-name>" >&2; exit 1
+}
+[[ -z "$labels" ]] && {
+  echo "Missing --labels a,b,c" >&2; exit 1
+}
+[[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || {
+  echo "--name must contain only letters, digits, - and _" >&2; exit 1
+}
 if [[ -n "$count" ]]; then
-  [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]] || { echo "--count must be a positive integer" >&2; exit 1; }
+  [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]] || {
+    echo "--count must be a positive integer" >&2; exit 1
+  }
 fi
 
 hostname_slug="$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//')"
 [[ -n "$hostname_slug" ]] && name="${hostname_slug}-${name}"
 
 case "$scope" in
-  org)  [[ -z "$org" ]] && { echo "Missing --org <ORG_NAME> for --scope org" >&2; exit 1; } ;;
-  repo) [[ -z "$repo" ]] && { echo "Missing --repo <owner>/<repo> for --scope repo" >&2; exit 1; } ;;
-  *) echo "--scope must be 'org' or 'repo'" >&2; exit 1 ;;
+  org) [[ -z "$org" ]] && {
+    echo "Missing --org <ORG_NAME> for --scope org" >&2; exit 1
+  } ;;
+  repo) [[ -z "$repo" ]] && {
+    echo "Missing --repo <owner>/<repo> for --scope repo" >&2; exit 1
+  } ;;
+  *)
+    echo "--scope must be 'org' or 'repo'" >&2; exit 1
+    ;;
 esac
 
-[[ "$pat_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "--pat-name must be a valid env var name" >&2; exit 1; }
+[[ "$pat_name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || {
+  echo "--pat-name must be a valid env var name" >&2; exit 1
+}
 
 if [[ -z "$token" ]]; then
-  [[ -f .env ]] || { echo "No $SCRIPT_DIR/.env found. Copy .env.example and set $pat_name, or pass --token." >&2; exit 1; }
+  [[ -f .env ]] || {
+    echo "No $SCRIPT_DIR/.env found. Copy .env.example and set $pat_name, or pass --token." >&2; exit 1
+  }
   token="$(grep -E "^${pat_name}=" .env | head -n1 | cut -d= -f2-)"
 fi
-[[ -z "$token" ]] && { echo "No PAT found for '$pat_name' in $SCRIPT_DIR/.env (or pass --token directly). See .env.example." >&2; exit 1; }
+[[ -z "$token" ]] && {
+  echo "No PAT found for '$pat_name' in $SCRIPT_DIR/.env (or pass --token directly). See .env.example." >&2; exit 1
+}
 
 if [[ "$scope" == "org" ]]; then
   runners_url="https://api.github.com/orgs/${org}/actions/runners"
@@ -103,7 +149,9 @@ fi
 
 echo "==> Checking PAT against $runners_url"
 runners_json="$(curl -sf -H "Authorization: Bearer ${token}" -H "Accept: application/vnd.github+json" "${runners_url}?per_page=100")" \
-  || { echo "GitHub API check failed — verify the PAT and its permissions." >&2; exit 1; }
+  || {
+    echo "GitHub API check failed — verify the PAT and its permissions." >&2; exit 1
+  }
 
 names=()
 if [[ -n "$count" ]]; then
@@ -136,7 +184,9 @@ repo_url=""
 
 for runner_name in "${names[@]}"; do
   runner_dir="runners/$runner_name"
-  [[ -e "$runner_dir" ]] && { echo "runners/$runner_name already exists — pick a different --name, or run ./deregister.sh $runner_name first." >&2; exit 1; }
+  [[ -e "$runner_dir" ]] && {
+    echo "runners/$runner_name already exists — pick a different --name, or run ./deregister.sh $runner_name first." >&2; exit 1
+  }
 
   echo
   echo "==> Creating $runner_dir"
@@ -145,7 +195,7 @@ for runner_name in "${names[@]}"; do
   cp job-completed-hook.sh "$runner_dir/job-completed-hook.sh"
   chmod +x "$runner_dir/job-completed-hook.sh"
 
-  cat > "$runner_dir/.env" <<EOF
+  cat >"$runner_dir/.env" <<EOF
 ACCESS_TOKEN=${token}
 RUNNER_SCOPE=${scope}
 ORG_NAME=${org}

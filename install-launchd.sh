@@ -21,7 +21,9 @@ LOG="$HOME/Library/Logs/prune-github-runner.log"
 UID_NUM="$(id -u)"
 DOMAIN="gui/${UID_NUM}"
 
-[[ "$(uname -s)" == "Darwin" ]] || { echo "This installer is macOS-only. On Linux use ./install-cron.sh." >&2; exit 1; }
+[[ "$(uname -s)" == "Darwin" ]] || {
+  echo "This installer is macOS-only. On Linux use ./install-cron.sh." >&2; exit 1
+}
 
 if [[ "${1:-}" == "--remove" ]]; then
   if [[ ! -f "$PLIST" ]]; then
@@ -34,18 +36,22 @@ if [[ "${1:-}" == "--remove" ]]; then
   exit 0
 fi
 
-[[ -x "$SCRIPT_DIR/prune-dind.sh" ]] || { echo "prune-dind.sh not found or not executable in $SCRIPT_DIR." >&2; exit 1; }
+[[ -x "$SCRIPT_DIR/prune-dind.sh" ]] || {
+  echo "prune-dind.sh not found or not executable in $SCRIPT_DIR." >&2; exit 1
+}
 
 # launchd gives jobs a minimal PATH that won't include Docker Desktop's binary,
 # so bake the docker location (plus common fallbacks) into the agent's PATH.
 docker_bin="$(command -v docker || true)"
-[[ -n "$docker_bin" ]] || { echo "docker not found on PATH — install/start Docker Desktop first." >&2; exit 1; }
+[[ -n "$docker_bin" ]] || {
+  echo "docker not found on PATH — install/start Docker Desktop first." >&2; exit 1
+}
 docker_dir="$(dirname "$docker_bin")"
 agent_path="${docker_dir}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 mkdir -p "$HOME/Library/LaunchAgents" "$(dirname "$LOG")"
 
-cat > "$PLIST" <<EOF
+cat >"$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

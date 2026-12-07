@@ -193,6 +193,15 @@ prune once:
 On a machine you also develop on it runs in `--dind-only` mode so it won't
 prune unrelated projects. Details and caveats: [DEPLOYMENT.md](DEPLOYMENT.md#disk-management).
 
+## Contributing
+
+CI runs ShellCheck and shfmt on every pull request; shfmt takes its settings from `.editorconfig`. Locally:
+
+```bash
+shellcheck *.sh
+shfmt -d *.sh    # -w to fix
+```
+
 ## Learn more
 
 **[DEPLOYMENT.md](DEPLOYMENT.md)** — full `register.sh` reference, ephemeral
