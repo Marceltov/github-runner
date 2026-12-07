@@ -42,7 +42,7 @@ resolves to *every* sidecar on the host and round-robins between them. See
 ## Quick start
 
 ```bash
-git clone https://github.com/MarcelBruckner-Homelab/github-runner.git
+git clone https://github.com/Marceltov/github-runner.git
 cd github-runner
 cp .env.example .env
 vim .env                 # set GH_PAT=<your token>

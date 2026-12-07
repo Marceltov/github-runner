@@ -246,7 +246,7 @@ fully standalone — clone it directly on the Mac; nothing else is needed.
 
 ```bash
 brew install --cask docker   # if Docker Desktop isn't already installed
-git clone https://github.com/MarcelBruckner-Homelab/github-runner.git
+git clone https://github.com/Marceltov/github-runner.git
 cd github-runner
 cp .env.example .env && vim .env   # set your PAT(s)
 ./register.sh --scope org --org <ORG_NAME> --name <runner-name> --labels docker
