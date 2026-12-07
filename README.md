@@ -1,6 +1,6 @@
 # github-runner
 
-[![Pairs with self-hosted-runner-selector](https://img.shields.io/badge/pairs_with-self--hosted--runner--selector-2088FF?logo=githubactions&logoColor=white)](https://github.com/MarcelBruckner-Homelab/self-hosted-runner-selector)
+[![Pairs with self-hosted-runner-selector](https://img.shields.io/badge/pairs_with-self--hosted--runner--selector-2088FF?logo=githubactions&logoColor=white)](https://github.com/Marceltov/self-hosted-runner-selector)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Self-hosted GitHub Actions runners with **per-runner Docker-in-Docker
@@ -9,7 +9,7 @@ daemon, so jobs can build and run containers without touching the host or
 colliding with each other. Standalone (own network + registry mirror), runs on
 **Linux and macOS**.
 
-> 🔗 **Pairs with [`self-hosted-runner-selector`](https://github.com/MarcelBruckner-Homelab/self-hosted-runner-selector)** —
+> 🔗 **Pairs with [`self-hosted-runner-selector`](https://github.com/Marceltov/self-hosted-runner-selector)** —
 > a companion action that routes a workflow to this fleet when it's online and
 > falls back to GitHub-hosted runners when it isn't, so jobs never queue against
 > an offline runner. See [Never get stuck on an offline runner](#never-get-stuck-on-an-offline-runner).
@@ -42,7 +42,7 @@ resolves to *every* sidecar on the host and round-robins between them. See
 ## Quick start
 
 ```bash
-git clone https://github.com/MarcelBruckner-Homelab/github-runner.git
+git clone https://github.com/Marceltov/github-runner.git
 cd github-runner
 cp .env.example .env
 vim .env                 # set GH_PAT=<your token>
@@ -74,7 +74,7 @@ docker compose -f runners/<name>/docker-compose.yaml --env-file runners/<name>/.
 A job that targets a self-hosted runner (`runs-on: [self-hosted, docker]`)
 **queues for up to 24h** if no matching runner is online — it does not fail
 over to a GitHub-hosted runner on its own. Pair this fleet with
-**[self-hosted-runner-selector](https://github.com/MarcelBruckner-Homelab/self-hosted-runner-selector)**,
+**[self-hosted-runner-selector](https://github.com/Marceltov/self-hosted-runner-selector)**,
 a small companion action that checks the runners API and hands back a `runs-on`
 value: your self-hosted labels when a matching runner is online, a GitHub-hosted
 fallback when none are. One tiny `choose-runner` job runs it, then every real
@@ -88,7 +88,7 @@ jobs:
       runner: ${{ steps.select.outputs.runner }}
     steps:
       - id: select
-        uses: MarcelBruckner-Homelab/self-hosted-runner-selector@v1
+        uses: Marceltov/self-hosted-runner-selector@v1
         with:
           org: <ORG_NAME>
           primary-labels: self-hosted,docker
@@ -106,7 +106,7 @@ jobs:
 `RUNNER_CHECK_TOKEN` is a **read-only** PAT (**Self-hosted runners: Read-only**
 for org runners, **Administration: Read-only** for repo runners). Full inputs,
 outputs, and setup are in the
-[action's README](https://github.com/MarcelBruckner-Homelab/self-hosted-runner-selector).
+[action's README](https://github.com/Marceltov/self-hosted-runner-selector).
 
 ## Managing runners
 
