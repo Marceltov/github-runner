@@ -14,6 +14,7 @@ deep dive.
 - [Ephemeral vs persistent runners (the EPHEMERAL gotcha)](#ephemeral-vs-persistent-runners-the-ephemeral-gotcha)
 - [Why the workdir isn't under /tmp](#why-the-workdir-isnt-under-tmp)
 - [Disk management](#disk-management)
+- [Disk writes: what a workflow keeps between jobs](#disk-writes-what-a-workflow-keeps-between-jobs)
 - [Running on macOS](#running-on-macos)
 - [Why Docker instead of a bare-metal install](#why-docker-instead-of-a-bare-metal-install)
 - [Why no job-container DNS workaround (unlike Gitea)](#why-no-job-container-dns-workaround-unlike-gitea)
@@ -236,6 +237,44 @@ By default `prune-dind.sh` also runs the host-level prune after the sidecars
 still touch images/build cache from unrelated projects. Pass `--dind-only` to
 prune just the `github-dind-*` sidecar caches and skip the host-level prune.
 `install-launchd.sh` uses `--dind-only` for exactly this reason.
+
+## Disk writes: what a workflow keeps between jobs
+
+A runner keeps its state between jobs, ephemeral or not: the runner
+container only restarts, so its filesystem stays (`~/.npm`, `~/.cache`,
+`/opt/hostedtoolcache`), the checkout under `./data` stays, and each dind
+keeps its images and build cache. A workflow written for GitHub's hosted
+runners, which start empty, rewrites all of it in every job. On a runner
+host's SSD that is wear, not just time: measured per job from each
+container's cgroup, one Next.js repository's e2e job wrote 10.6 GB, about
+7 GB of it thrown away or already there; after the changes below, 3.2 GB.
+
+What a workflow does on these runners:
+
+- **Keep `node_modules`.** `actions/checkout` with `clean: false`, then
+  `git clean -ffdx -e /node_modules`, and `npm ci` only when the lockfile's
+  hash or the Node version differs from what `node_modules` was installed
+  from. A plain checkout's `git clean -ffdx` deletes it for every later job
+  on that runner.
+- **No cache restores of what the runner keeps** (`setup-node`'s `cache:`,
+  `actions/cache` for `~/.cache/ms-playwright`); restore only when
+  `runner.environment == 'github-hosted'`.
+- **Images on the runner's own dind:** `docker/setup-buildx-action` with
+  `driver: docker`, no `type=gha` cache. A `docker-container` builder is a
+  new buildkit container every job (the job-completed hook removes it) and
+  pulls the whole remote cache into it.
+- **Test databases on tmpfs:** `options: --tmpfs /var/lib/postgresql` on a
+  Postgres service.
+- **Coverage only from the process that matters:** `NODE_V8_COVERAGE` is
+  inherited by every child process, each writing its own file with all its
+  source maps.
+
+To measure: `io.stat` of each container's cgroup
+(`/sys/fs/cgroup/system.slice/docker-<id>.scope`, nested job containers
+under `…/docker/<id>`), the physical disk's line only — inside a VM or LXC
+guest every device-mapper layer counts the same write again.
+
+The rule and its reasons: [CI writes only what a job needs](https://engineering-conventions.marceltov.de/repo-setup/ci-runner-writes/).
 
 ## Running on macOS
 
