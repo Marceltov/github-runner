@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # register.sh — add one or more GitHub Actions self-hosted runners
 # (DinD-isolated, capacity 1 each) to this host, using a Docker-in-Docker
-# sidecar per runner.
+# sidecar per runner — or, with --macos, native macOS runners.
 #
 # Usage:
 #   ./register.sh --scope org  --org  <ORG_NAME>       --name <runner-name> --labels docker
@@ -28,6 +28,18 @@
 #   --ephemeral       run one job then de-register (fresh container next run)
 #   --image <image>   runner image (default: myoung34/github-runner:ubuntu-noble)
 #   --count <N>       register N runners, auto-numbered (see above)
+#   --macos           a native macOS runner instead of a Docker one (see below)
+#   --runner-version <X.Y.Z>  actions/runner release for --macos (default: latest)
+#
+# --macos (macOS hosts only) is for jobs that need macOS itself — Xcode,
+# simulators, codesigning — which no Linux container can give them. It
+# downloads GitHub's actions/runner build for this Mac into runners/<name>/
+# (SHA-256 checked against the release notes) and runs it as a per-user
+# LaunchAgent (com.github-runner.<name>) through macos-runner.sh, which
+# registers it again before every job when --ephemeral is set. GitHub adds the
+# labels self-hosted, macOS and ARM64 (or X64) itself. Jobs run directly on
+# the host as the logged-in user, with no container around them: see "Native
+# macOS runners" in DEPLOYMENT.md before you register one.
 #
 # Requires a GitHub PAT in ./.env (see .env.example), one variable per org/owner
 # you register against, e.g.:
@@ -52,6 +64,8 @@ group="Default"
 ephemeral=""
 image="myoung34/github-runner:ubuntu-noble"
 count=""
+macos=""
+runner_version=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -88,6 +102,12 @@ while [[ $# -gt 0 ]]; do
     --count)
       count="$2"; shift 2
       ;;
+    --macos)
+      macos="true"; shift 1
+      ;;
+    --runner-version)
+      runner_version="$2"; shift 2
+      ;;
     *)
       echo "Unknown argument: $1" >&2; exit 1
       ;;
@@ -106,6 +126,22 @@ done
 [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || {
   echo "--name must contain only letters, digits, - and _" >&2; exit 1
 }
+if [[ -n "$macos" ]]; then
+  [[ "$(uname -s)" == "Darwin" ]] || {
+    echo "--macos registers a native macOS runner and only works on macOS." >&2; exit 1
+  }
+  [[ "$image" == "myoung34/github-runner:ubuntu-noble" ]] || {
+    echo "--image is for Docker runners; a --macos runner has no image." >&2; exit 1
+  }
+fi
+if [[ -n "$runner_version" ]]; then
+  [[ -n "$macos" ]] || {
+    echo "--runner-version only applies to --macos" >&2; exit 1
+  }
+  [[ "$runner_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+    echo "--runner-version must look like 2.339.0" >&2; exit 1
+  }
+fi
 if [[ -n "$count" ]]; then
   [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]] || {
     echo "--count must be a positive integer" >&2; exit 1
@@ -182,6 +218,116 @@ fi
 repo_url=""
 [[ "$scope" == "repo" ]] && repo_url="https://github.com/${repo}"
 
+# --macos: fetch the actions/runner tarball once for every runner registered
+# by this call, and check it against the SHA-256 the release notes publish.
+macos_tarball=""
+if [[ -n "$macos" ]]; then
+  case "$(uname -m)" in
+    arm64) runner_platform="osx-arm64" ;;
+    x86_64) runner_platform="osx-x64" ;;
+    *)
+      echo "Unsupported Mac architecture: $(uname -m)" >&2; exit 1
+      ;;
+  esac
+  if [[ -n "$runner_version" ]]; then
+    release_url="https://api.github.com/repos/actions/runner/releases/tags/v${runner_version}"
+  else
+    release_url="https://api.github.com/repos/actions/runner/releases/latest"
+  fi
+  release_json="$(curl -sf -H "Authorization: Bearer ${token}" -H "Accept: application/vnd.github+json" "$release_url")" || {
+    echo "Could not read $release_url" >&2; exit 1
+  }
+  read -r runner_version expected_sha < <(echo "$release_json" | python3 -c "
+import json, re, sys
+platform = sys.argv[1]
+r = json.load(sys.stdin)
+m = re.search(r'BEGIN SHA ' + re.escape(platform) + r' -->\s*([0-9a-f]{64})', r.get('body') or '')
+print(r['tag_name'].lstrip('v'), m.group(1) if m else '')
+" "$runner_platform")
+  [[ -n "$expected_sha" ]] || {
+    echo "No SHA-256 for ${runner_platform} in the release notes of actions/runner v${runner_version}" >&2; exit 1
+  }
+  mkdir -p runners
+  macos_tarball="runners/.actions-runner-${runner_platform}-${runner_version}.tar.gz"
+  if [[ ! -f "$macos_tarball" ]]; then
+    echo "==> Downloading actions/runner v${runner_version} (${runner_platform})"
+    curl -sfL -o "${macos_tarball}.part" \
+      "https://github.com/actions/runner/releases/download/v${runner_version}/actions-runner-${runner_platform}-${runner_version}.tar.gz"
+    mv "${macos_tarball}.part" "$macos_tarball"
+  fi
+  actual_sha="$(shasum -a 256 "$macos_tarball" | cut -d' ' -f1)"
+  [[ "$actual_sha" == "$expected_sha" ]] || {
+    rm -f "$macos_tarball"
+    echo "SHA-256 mismatch for actions/runner v${runner_version}: expected ${expected_sha}, got ${actual_sha}" >&2; exit 1
+  }
+fi
+
+# --macos: unpack the runner, install its LaunchAgent and start it.
+setup_macos_runner() {
+  local runner_name="$1" runner_dir="$2"
+  local abs_dir label plist log domain
+  abs_dir="$(cd "$runner_dir" && pwd)"
+  label="com.github-runner.${runner_name}"
+  plist="$HOME/Library/LaunchAgents/${label}.plist"
+  log="$HOME/Library/Logs/github-runner-${runner_name}.log"
+  domain="gui/$(id -u)"
+
+  mkdir -p "$runner_dir/runner" "$runner_dir/work" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+  tar -xzf "$macos_tarball" -C "$runner_dir/runner"
+  cp macos-runner.sh "$runner_dir/macos-runner.sh"
+  chmod +x "$runner_dir/macos-runner.sh"
+
+  # launchd's PATH is minimal; give jobs Homebrew's too, as a login shell has.
+  cat >"$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>${label}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${abs_dir}/macos-runner.sh</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>${abs_dir}</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>StandardOutPath</key>
+    <string>${log}</string>
+    <key>StandardErrorPath</key>
+    <string>${log}</string>
+</dict>
+</plist>
+EOF
+
+  echo "==> Starting LaunchAgent ${label}"
+  launchctl bootout "$domain" "$plist" 2>/dev/null || true
+  launchctl bootstrap "$domain" "$plist"
+  launchctl enable "${domain}/${label}"
+
+  cat <<EOF
+
+Runner '${runner_name}' starting (native macOS). Check registration with:
+  tail -f ${log}
+
+Remove it later with:
+  ./deregister.sh ${runner_name}
+EOF
+}
+
 for runner_name in "${names[@]}"; do
   runner_dir="runners/$runner_name"
   [[ -e "$runner_dir" ]] && {
@@ -190,6 +336,24 @@ for runner_name in "${names[@]}"; do
 
   echo
   echo "==> Creating $runner_dir"
+  if [[ -n "$macos" ]]; then
+    mkdir -p "$runner_dir"
+    cat >"$runner_dir/.env" <<EOF
+ACCESS_TOKEN=${token}
+RUNNER_SCOPE=${scope}
+ORG_NAME=${org}
+REPO_URL=${repo_url}
+RUNNER_NAME=${runner_name}
+RUNNER_GROUP=${group}
+LABELS=${labels}
+RUNNER_KIND=macos
+RUNNER_VERSION=${runner_version}
+EPHEMERAL=${ephemeral}
+EOF
+    chmod 600 "$runner_dir/.env"
+    setup_macos_runner "$runner_name" "$runner_dir"
+    continue
+  fi
   mkdir -p "$runner_dir/data"
   cp runner-template/docker-compose.yaml "$runner_dir/docker-compose.yaml"
   cp job-completed-hook.sh "$runner_dir/job-completed-hook.sh"

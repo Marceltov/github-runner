@@ -16,6 +16,7 @@ deep dive.
 - [Disk management](#disk-management)
 - [Disk writes: what a workflow keeps between jobs](#disk-writes-what-a-workflow-keeps-between-jobs)
 - [Running on macOS](#running-on-macos)
+- [Native macOS runners](#native-macos-runners)
 - [Why Docker instead of a bare-metal install](#why-docker-instead-of-a-bare-metal-install)
 - [Why no job-container DNS workaround (unlike Gitea)](#why-no-job-container-dns-workaround-unlike-gitea)
 
@@ -63,6 +64,8 @@ For the read-only token used by the
 | `--token <PAT>` | Use this PAT directly instead of reading `.env`. |
 | `--image <image>` | Runner image (default `myoung34/github-runner:ubuntu-noble`). |
 | `--count <N>` | Register N runners instead of one; `--name` becomes a prefix, auto-numbered after whatever already exists on GitHub matching `<hostname>-<name>-NN`. |
+| `--macos` | A native macOS runner instead of a Docker one, macOS hosts only (see [Native macOS runners](#native-macos-runners)). |
+| `--runner-version <X.Y.Z>` | `actions/runner` release for `--macos` (default: the latest). |
 
 The final runner name is auto-prefixed with the machine's hostname (e.g.
 `--name builder-01` on host `my-host` registers as `my-host-builder-01`), so
@@ -312,6 +315,52 @@ immediately with:
 ```bash
 launchctl kickstart -p gui/$(id -u)/com.github-runner.prune-dind
 ```
+
+## Native macOS runners
+
+The Docker runners above are Linux, also on a Mac: Docker Desktop runs them in
+a Linux VM. A job that needs macOS itself — `xcodebuild`, the iOS simulators,
+codesigning, notarization — needs a runner on the Mac's own macOS, and that
+can't live in a container. `register.sh --macos` registers one:
+
+```bash
+./register.sh --scope org --org <ORG_NAME> --name macos-01 --labels xcode --ephemeral --macos
+```
+
+It downloads GitHub's `actions/runner` build for the Mac (checked against the
+SHA-256 in the release notes) into `runners/<name>/runner/` and installs a
+per-user LaunchAgent, `com.github-runner.<name>`, that runs
+`macos-runner.sh`. That wrapper does what the `myoung34/github-runner` image
+does in a container: it fetches a registration token with the PAT in
+`runners/<name>/.env`, runs `config.sh` and then `run.sh`, and with
+`--ephemeral` registers again after every job. GitHub adds `self-hosted`,
+`macOS` and `ARM64` itself, so a workflow asks for
+`runs-on: [self-hosted, macOS, xcode]`. Logs go to
+`~/Library/Logs/github-runner-<name>.log`; `./deregister.sh <name>` stops the
+agent and removes the registration as for any other runner.
+
+A LaunchAgent runs only while its user is logged in. That is what Xcode
+needs: the simulators and the login keychain belong to a logged-in session,
+and a LaunchDaemon gets neither.
+
+**There is no isolation.** A job runs as the user who registered the runner,
+directly on the host: it can read that user's home directory, SSH keys,
+keychain and every other repository checked out there, and what it installs
+or leaves in `~/Library/Developer` stays for the next job. `--ephemeral` gives
+a fresh *registration* per job, not a fresh machine. So:
+
+- Register it under a separate macOS user that has nothing else on it, not
+  the account you work in, where you can (log in as that user once, clone
+  this repo there, register from there, and leave the user logged in, e.g. via
+  fast user switching).
+- Don't let untrusted code reach it. A `pull_request` workflow runs the
+  workflow file from the pull request, so a fork can change `runs-on` to
+  `[self-hosted, macOS]`. Put the runner in a runner group limited to the
+  repositories that need it, and where public repositories can use the group,
+  require approval for workflows from outside contributors.
+- Install Xcode and the simulator runtimes the jobs need yourself, once;
+  the runner doesn't. `sudo xcodebuild -license accept` and
+  `xcodebuild -runFirstLaunch` avoid a job hanging on a prompt.
 
 ## Why Docker instead of a bare-metal install
 

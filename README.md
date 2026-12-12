@@ -180,6 +180,11 @@ variable per owner in `.env` (`GH_PAT`, `GH_PAT_MYORG`, …) and pick it with
 The full flag reference (`--ephemeral`, `--group`, `--token`) and why one
 `docker` label is enough are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
+**Native macOS runners:** for Xcode, simulators or codesigning, add `--macos`
+on a Mac. That registers GitHub's runner on macOS itself, as a LaunchAgent
+rather than in Docker, so jobs run on the host with no isolation. Read
+[Native macOS runners](DEPLOYMENT.md#native-macos-runners) first.
+
 ## Keeping disk in check
 
 Each runner's DinD daemon accumulates its own image cache. Install the hourly
@@ -206,5 +211,5 @@ shfmt -d *.sh    # -w to fix
 
 **[DEPLOYMENT.md](DEPLOYMENT.md)** — full `register.sh` reference, ephemeral
 runners and the EPHEMERAL gotcha, disk-management internals, macOS/launchd
-specifics, and the design rationale (why Docker over bare metal, why no DNS
+specifics, native macOS runners, and the design rationale (why Docker over bare metal, why no DNS
 workaround unlike Gitea).

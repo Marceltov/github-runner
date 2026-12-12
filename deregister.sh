@@ -3,7 +3,8 @@
 #                [--scope org|repo] [--org <ORG_NAME>] [--repo <owner>/<repo>]
 #                [--pat-name <VAR>] [--token <PAT>]
 #
-# Stops and removes a runner + its dind sidecar, then confirms with the
+# Stops and removes a runner + its dind sidecar (or, for a native macOS
+# runner from register.sh --macos, its LaunchAgent), then confirms with the
 # GitHub API that it's actually gone. The runner image deregisters itself
 # from GitHub on graceful SIGTERM (`down`), but that can fail to complete in
 # time (mid-job, a slow API call, a dead PAT) — leaving an orphaned "offline"
@@ -103,8 +104,17 @@ deregister_one() {
     # requiring a separate top-level .env or --token.
     [[ -z "$t_token" ]] && t_token="$(grep -E '^ACCESS_TOKEN=' "$runner_dir/.env" | cut -d= -f2-)"
 
-    echo "==> Stopping runner-${target} (attempts self-deregister from GitHub) and dind-${target}"
-    docker compose -f "$runner_dir/docker-compose.yaml" --env-file "$runner_dir/.env" down
+    if [[ "$(grep -E '^RUNNER_KIND=' "$runner_dir/.env" | cut -d= -f2-)" == "macos" ]]; then
+      # Native macOS runner (register.sh --macos): launchd's SIGTERM reaches
+      # the runner through macos-runner.sh, which lets it self-deregister.
+      local plist="$HOME/Library/LaunchAgents/com.github-runner.${target}.plist"
+      echo "==> Stopping LaunchAgent com.github-runner.${target} (attempts self-deregister from GitHub)"
+      launchctl bootout "gui/$(id -u)" "$plist" 2>/dev/null || true
+      rm -f "$plist"
+    else
+      echo "==> Stopping runner-${target} (attempts self-deregister from GitHub) and dind-${target}"
+      docker compose -f "$runner_dir/docker-compose.yaml" --env-file "$runner_dir/.env" down
+    fi
 
     echo "==> Removing $runner_dir"
     rm -rf "$runner_dir"
