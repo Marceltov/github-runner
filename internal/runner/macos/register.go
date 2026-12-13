@@ -75,10 +75,12 @@ func New(e runner.Env, version, simulator, goarch string) runner.Runner {
 
 func (k *kind) Kind() string { return "macos" }
 
-var cellar = regexp.MustCompile(`^(.*)/Cellar/github-runner/[^/]+/bin/github-runner$`)
+// A formula's Cellar/github-runner/<version>/bin/ or the cask's
+// Caskroom/github-runner/<version>/: both go with the next upgrade.
+var cellar = regexp.MustCompile(`^(.*)/(?:Cellar/github-runner/[^/]+/bin|Caskroom/github-runner/[^/]+)/github-runner$`)
 
-// StableExecutable turns a Homebrew Cellar path, which changes with every
-// upgrade, into the link Homebrew keeps in its bin directory.
+// StableExecutable turns a Homebrew Cellar or Caskroom path, which changes
+// with every upgrade, into the link Homebrew keeps in its bin directory.
 func StableExecutable(path string) string {
 	if m := cellar.FindStringSubmatch(path); m != nil {
 		return m[1] + "/bin/github-runner"
