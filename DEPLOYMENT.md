@@ -66,21 +66,21 @@ itself can live anywhere.
 The runners file says which runners a machine has; [examples/runners.yaml](examples/runners.yaml) shows every key.
 It is the only way to create or remove runners: what the file doesn't list, `apply` removes.
 
-| Key               | Meaning                                                                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`            | Lowercase letters, digits and dashes. The runners are named `<hostname>-<name>-NN`, `01` up to `count`, so one file works on every machine.            |
-| `kind`            | `docker` or `macos` (macOS only).                                                                                                                      |
-| `org` / `repo`    | Register in an organization, or in one repository (`owner/name`). One of the two.                                                                      |
-| `labels`          | Custom labels, a list (see below: one is usually enough).                                                                                              |
-| `count`           | How many runners (default 1).                                                                                                                          |
-| `group`           | Runner group, `org` only (default `Default`).                                                                                                          |
-| `ephemeral`       | One job per registration (see the gotcha below for Docker runners).                                                                                    |
-| `pat`             | The `config.env` variable holding the PAT (default `GH_PAT`).                                                                                          |
-| `image`           | Docker runners: the runner image (default `myoung34/github-runner:ubuntu-noble`).                                                                      |
-| `runner_version`  | macOS runners: the `actions/runner` release, `X.Y.Z` (default: the latest).                                                                            |
-| `simulator`       | macOS runners: the simulator created for every job, as `xcrun simctl list` names them (e.g. `iPhone 17,iOS 26.1`; default: the newest iPhone and iOS). |
-| `prune.schedule`  | Install the hourly [prune](#disk-management) (cron on Linux, a LaunchAgent on macOS); `false` removes it.                                              |
-| `prune.dind_only` | The prune leaves the host's own Docker alone.                                                                                                          |
+| Key               | Meaning                                                                                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | Lowercase letters, digits and dashes. The runners are named `<hostname>-<name>-NN`, `01` up to `count`, so one file works on every machine.               |
+| `kind`            | `docker` or `macos` (macOS only).                                                                                                                         |
+| `org` / `repo`    | Register in an organization, or in one repository (`owner/name`). One of the two.                                                                         |
+| `labels`          | Custom labels, a list (see below: one is usually enough).                                                                                                 |
+| `count`           | How many runners (default 1).                                                                                                                             |
+| `group`           | Runner group, `org` only (default `Default`).                                                                                                             |
+| `ephemeral`       | One job per registration (see the gotcha below for Docker runners).                                                                                       |
+| `pat`             | The `config.env` variable holding the PAT (default `GH_PAT`).                                                                                             |
+| `image`           | Docker runners: the runner image (default `myoung34/github-runner:ubuntu-noble`).                                                                         |
+| `runner_version`  | macOS runners: the `actions/runner` release, `X.Y.Z` (default: the latest).                                                                               |
+| `simulator`       | macOS runners: the simulator created for every job, as `xcrun simctl list` names them (e.g. `iPhone 17,iOS 26.1`; default: the newest iPhone and iOS).    |
+| `prune.schedule`  | Install the hourly [prune](#disk-management) (cron on Linux, a LaunchAgent on macOS); `false` removes it. Without `prune:` the schedule is left as it is. |
+| `prune.dind_only` | The prune leaves the host's own Docker alone.                                                                                                             |
 
 An unknown key or an invalid entry fails with its line, before anything changes.
 
@@ -108,7 +108,7 @@ An unknown key or an invalid entry fails with its line, before anything changes.
 5. deletes registrations left on GitHub, in the scopes the file names, that carry this machine's prefix, are offline and
    have neither a runner here nor an entry in the file (a machine that lost its state directory). Online ones are left
    alone: another machine whose hostname begins with this one's may own them;
-6. installs, updates or removes the hourly prune as `prune:` says.
+6. installs, updates or removes the hourly prune as `prune:` says; a file without `prune:` leaves it alone.
 
 A run with nothing to change prints `Nothing to change.` and runs no command but reads. `--check` (or `--dry-run`)
 stops after the plan. A step that fails doesn't stop the others; `apply` reports every failure and exits 1.

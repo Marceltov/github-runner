@@ -77,9 +77,11 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 	if err != nil {
 		return err
 	}
-	pruneChange, err := schedule.Change(ctx, e, goos, f.Prune.Schedule, f.Prune.DindOnly)
-	if err != nil {
-		return err
+	pruneChange := ""
+	if f.Prune != nil {
+		if pruneChange, err = schedule.Change(ctx, e, goos, f.Prune.Schedule, f.Prune.DindOnly); err != nil {
+			return err
+		}
 	}
 
 	if !printPlan(e, actions, leftovers, pruneChange) {

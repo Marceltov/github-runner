@@ -24,7 +24,7 @@ import (
 // File is the runners file.
 type File struct {
 	Runners []Entry `yaml:"runners"`
-	Prune   Prune   `yaml:"prune"`
+	Prune   *Prune  `yaml:"prune"` // nil: the file leaves the schedule alone
 }
 
 // Prune says whether the hourly prune is installed, and whether it prunes only

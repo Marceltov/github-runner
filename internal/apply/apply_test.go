@@ -239,3 +239,19 @@ func TestApplyRetriesAFailedCreate(t *testing.T) {
 		t.Fatalf("second run did not create again:\n%s", f.out)
 	}
 }
+
+func TestApplyLeavesThePruneAloneWithoutAPruneKey(t *testing.T) {
+	f := newFake(t)
+	f.rec.Responses = map[string]system.Response{"crontab -l": {Out: []byte("0 * * * * '/usr/bin/github-runner' prune >> /var/log/prune-github-runner.log 2>&1\n")}}
+	if err := f.apply(f.file(two), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.rec.Commands() {
+		if strings.HasPrefix(c, "crontab") {
+			t.Fatalf("touched the crontab: %q", c)
+		}
+	}
+	if err := f.apply(f.file(two+"prune: {schedule: false}\n"), true); err != nil || !strings.Contains(f.out.String(), "~ remove the hourly prune") {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+}

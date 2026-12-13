@@ -33,7 +33,8 @@ runners:
     labels: [docker]
     pat: GH_PAT_SOMEONE
 
-# The hourly prune of the Docker runners' disks. dind_only leaves the host's
+# The hourly prune of the Docker runners' disks; without this key apply leaves
+# the schedule as it is. dind_only leaves the host's
 # own Docker alone (a machine used for other work).
 prune:
   schedule: true
