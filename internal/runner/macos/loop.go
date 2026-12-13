@@ -64,7 +64,7 @@ func (l *Loop) Run(ctx context.Context) error {
 		// Register on every start: --replace takes over the name, and a
 		// registration GitHub dropped (offline for 14 days, deleted in the UI)
 		// comes back by itself.
-		if err := l.configure(ctx, env, scope, runnerDir, dir, ephemeral); err != nil {
+		if err := l.configure(ctx, env, scope, runnerDir, ephemeral); err != nil {
 			l.logf("Registering %s failed: %v. Retrying in %s (check the PAT in %s and the network).", l.Name, err, registerBackoff, filepath.Join(dir, ".env"))
 			if l.Sleep(ctx, registerBackoff) != nil {
 				return nil
@@ -104,7 +104,7 @@ func (l *Loop) Run(ctx context.Context) error {
 	}
 }
 
-func (l *Loop) configure(ctx context.Context, env map[string]string, scope github.Scope, runnerDir, dir string, ephemeral bool) error {
+func (l *Loop) configure(ctx context.Context, env map[string]string, scope github.Scope, runnerDir string, ephemeral bool) error {
 	// config.sh refuses to run over an earlier registration's files.
 	for _, f := range []string{".runner", ".credentials", ".credentials_rsaparams"} {
 		os.Remove(filepath.Join(runnerDir, f))
@@ -115,7 +115,7 @@ func (l *Loop) configure(ctx context.Context, env map[string]string, scope githu
 	}
 	l.logf("Registering %s with %s", l.Name, scope.URL())
 	args := []string{"--unattended", "--url", scope.URL(), "--token", token, "--name", l.Name,
-		"--labels", env["LABELS"], "--work", filepath.Join(dir, "work"), "--replace"}
+		"--labels", env["LABELS"], "--work", workDir(l.Env.Home, l.Name), "--replace"}
 	if scope.IsOrg() {
 		args = append(args, "--runnergroup", env["RUNNER_GROUP"])
 	}

@@ -43,7 +43,7 @@ func newLoop(t *testing.T, ephemeral bool) *loopFixture {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	e := runner.Env{State: t.TempDir(), Exec: f.rec, Out: io.Discard, GitHub: func(token string) *github.Client {
+	e := runner.Env{State: t.TempDir(), Home: t.TempDir(), Exec: f.rec, Out: io.Discard, GitHub: func(token string) *github.Client {
 		c := github.New(token)
 		c.BaseURL = srv.URL
 		return c
@@ -87,7 +87,7 @@ func TestLoopRegistersEveryStart(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("config.sh calls %q", calls)
 	}
-	want := filepath.Join(f.dir, "runner", "config.sh") + " --unattended --url https://github.com/o --token reg --name h-xcode-01 --labels xcode --work " + filepath.Join(f.dir, "work") + " --replace --runnergroup macos"
+	want := filepath.Join(f.dir, "runner", "config.sh") + " --unattended --url https://github.com/o --token reg --name h-xcode-01 --labels xcode --work " + filepath.Join(f.loop.Env.Home, ".local", "share", "github-runner", "work", "h-xcode-01") + " --replace --runnergroup macos"
 	if calls[0] != want {
 		t.Fatalf("got  %s\nwant %s", calls[0], want)
 	}
