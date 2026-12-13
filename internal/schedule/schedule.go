@@ -170,7 +170,7 @@ func launchdLog(e runner.Env) string {
 func convergeLaunchd(ctx context.Context, e runner.Env, want string) error {
 	plist := plistPath(e)
 	domain := fmt.Sprintf("gui/%d", e.UID)
-	_ = e.Exec.Run(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", domain, plist}})
+	_, _ = e.Exec.Output(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", domain, plist}}) // fails, noisily, when not loaded
 	if want == "" {
 		if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
 			return err
