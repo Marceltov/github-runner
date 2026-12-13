@@ -1,2 +1,7 @@
+/dist/
+# Left by the shell scripts before 0.1 in an old checkout
 .env
-runners/*/
+/runners/
+# Specs and plans are never committed
+/docs/superpowers/
+/.superpowers/

@@ -12,10 +12,16 @@ jobs:
   checks:
     name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: GOOS=darwin go vet ./...
+      - run: go test -race ./...
       - name: ShellCheck
-        run: shellcheck *.sh
-      - name: shfmt (settings in .editorconfig)
-        run: docker run --rm -v "$PWD":/mnt -w /mnt mvdan/shfmt:v3 -d *.sh
+        run: shellcheck internal/runner/docker/templates/job-completed-hook.sh
