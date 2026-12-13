@@ -1,4 +1,4 @@
-# Template copied verbatim into runners/<name>/docker-compose.yaml by register.sh.
+# Template written verbatim to runners/<name>/docker-compose.yaml by `github-runner register docker`.
 # All per-runner values come from the sibling .env file (docker compose native
 # variable substitution) — this file itself never needs editing.
 #
@@ -38,7 +38,7 @@ services:
       - github_runner_network
 
   runner:
-    # Set via register.sh --image (default: myoung34/github-runner:ubuntu-noble).
+    # Set via `register docker --image` (default: myoung34/github-runner:ubuntu-noble).
     # Not :latest (Ubuntu 20.04/Focal) — actions/setup-python doesn't publish
     # Python 3.14 builds for Focal, and noble matches the OS family GitHub's
     # own ubuntu-latest hosted runners use.

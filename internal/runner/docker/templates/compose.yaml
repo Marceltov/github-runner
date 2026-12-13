@@ -1,7 +1,7 @@
-# Pinned so the project keeps its name wherever this repo is checked out:
-# register.sh runs a bare `docker compose up -d` here, and Compose would
-# otherwise name the project after the directory (homelab deploys this repo
-# to /opt/docker/github-runner/runner/).
+# The shared network and registry mirror, written to <state>/compose.yaml by
+# `github-runner register docker`. Pinned so the project keeps its name
+# wherever the state directory is: Compose would otherwise name it after the
+# directory.
 name: github-runner
 services:
   registry-mirror:
