@@ -1,0 +1,100 @@
+# One tag builds every channel (ADR 0001): archives and checksums on the GitHub release, a .deb, and a Homebrew cask in
+# Marceltov/homebrew-tap. Linux and macOS, amd64 and arm64. Each archive gets an SBOM (CycloneDX); the release workflow
+# attests the provenance of everything in checksums.txt.
+version: 2
+project_name: github-runner
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: github-runner
+    main: ./cmd/github-runner
+    binary: github-runner
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - id: github-runner
+    ids: [github-runner]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - DEPLOYMENT.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+
+# What each archive's binary contains: its Go modules and the Go version it was built with. Needs syft.
+sboms:
+  - id: archive
+    artifacts: archive
+    documents:
+      - "{{ .ArtifactName }}.cdx.json"
+    args: ["$artifact", "--output", "cyclonedx-json=$document"]
+
+nfpms:
+  - id: deb
+    ids: [github-runner]
+    package_name: github-runner
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Arch }}"
+    formats: [deb]
+    bindir: /usr/bin
+    vendor: Marcel Bruckner
+    homepage: https://github.com/Marceltov/github-runner
+    maintainer: Marcel Bruckner <noreply@github.com>
+    description: Registers GitHub Actions self-hosted runners on this machine, in Docker or natively on macOS.
+    license: MIT
+    section: utils
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/github-runner/copyright
+        file_info:
+          mode: 0644
+
+homebrew_casks:
+  - name: github-runner
+    ids: [github-runner]
+    binaries: [github-runner]
+    repository:
+      owner: Marceltov
+      name: homebrew-tap
+      branch: main
+      # Pushed over SSH with the tap's deploy key (secret HOMEBREW_TAP_SSH_KEY), so no personal token is involved.
+      git:
+        url: git@github.com:Marceltov/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_SSH_KEY }}"
+    # Published only when the deploy key is set, and never for a prerelease (v1.2.3-rc.1).
+    skip_upload: '{{ if and (index .Env "HOMEBREW_TAP_SSH_KEY") (not .Prerelease) }}false{{ else }}true{{ end }}'
+    directory: Casks
+    homepage: https://github.com/Marceltov/github-runner
+    description: Registers GitHub Actions self-hosted runners, in Docker or natively on macOS
+    commit_author:
+      name: github-runner-release
+      email: noreply@github.com
+    hooks:
+      post:
+        # The binary is not notarized: without this, macOS refuses to run it. Homebrew 7's install steps DSL has no
+        # staged_path method; paths in args are {{staged_path}} tokens it expands itself. xattr fails when there is no
+        # quarantine attribute (brew --no-quarantine).
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{" }}staged_path{{ "}}" }}/github-runner"],
+                                  must_succeed: false, print_stderr: false
+          end
+
+changelog:
+  use: github
+  sort: asc
+
+release:
+  draft: false
+  prerelease: auto
