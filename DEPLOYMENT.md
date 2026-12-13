@@ -48,7 +48,9 @@ For the read-only token used by the
 ## The state directory
 
 Everything the program keeps lives in one directory: `--state-dir`, else `$GITHUB_RUNNER_STATE_DIR`, else
-`/var/lib/github-runner` on Linux and `~/Library/Application Support/github-runner` on macOS.
+`/var/lib/github-runner` on Linux and `~/Library/Application Support/github-runner` on macOS. One exception: a macOS
+runner's two job hooks live in `~/.local/share/github-runner/hooks/<name>/`, because actions/runner runs a hook as
+`bash -e <path>` without quoting the path, and `Application Support` has a space.
 
 ```
 config.env          PATs (mode 600)

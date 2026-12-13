@@ -94,6 +94,15 @@ func (k *kind) plistPath(name string) string {
 	return filepath.Join(k.e.Home, "Library", "LaunchAgents", k.label(name)+".plist")
 }
 
+// hooksDir holds a runner's two hook scripts. actions/runner runs a hook as
+// `bash -e <path>` without quoting the path (ScriptHandler.cs), so the path
+// must not contain whitespace, and the macOS state directory
+// (~/Library/Application Support/github-runner) does: the hooks are the one
+// thing kept outside it.
+func (k *kind) hooksDir(name string) string {
+	return filepath.Join(k.e.Home, ".local", "share", "github-runner", "hooks", name)
+}
+
 func (k *kind) domain() string { return fmt.Sprintf("gui/%d", k.e.UID) }
 
 // Preflight checks that Xcode's simulators are there, before GitHub is asked
@@ -111,6 +120,10 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 	if _, err := os.Stat(dir); err == nil {
 		return fmt.Errorf("%s already exists: pick another --name, or deregister %s first", dir, s.Name)
 	}
+	hooks := k.hooksDir(s.Name)
+	if strings.ContainsAny(hooks, " \t\n") {
+		return fmt.Errorf("%s contains whitespace, which actions/runner cannot run a job hook from", hooks)
+	}
 	release, err := k.e.GitHub(s.Token).RunnerRelease(ctx, k.version, k.platform)
 	if err != nil {
 		return err
@@ -122,6 +135,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 	defer func() {
 		if err != nil {
 			os.RemoveAll(dir)
+			os.RemoveAll(hooks)
 		}
 	}()
 	k.e.Logf("==> Unpacking actions/runner v%s into %s", release.Version, dir)
@@ -143,8 +157,8 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 	err = config.WriteEnv(filepath.Join(dir, "runner", ".env"),
 		[]string{"ACTIONS_RUNNER_HOOK_JOB_STARTED", "ACTIONS_RUNNER_HOOK_JOB_COMPLETED", "DERIVED_DATA_PATH", "SIMULATOR_NAME"},
 		map[string]string{
-			"ACTIONS_RUNNER_HOOK_JOB_STARTED":   filepath.Join(dir, "hooks", "job-started.sh"),
-			"ACTIONS_RUNNER_HOOK_JOB_COMPLETED": filepath.Join(dir, "hooks", "job-completed.sh"),
+			"ACTIONS_RUNNER_HOOK_JOB_STARTED":   filepath.Join(hooks, "job-started.sh"),
+			"ACTIONS_RUNNER_HOOK_JOB_COMPLETED": filepath.Join(hooks, "job-completed.sh"),
 			"DERIVED_DATA_PATH":                 filepath.Join(dir, "DerivedData"),
 			"SIMULATOR_NAME":                    s.Name,
 		})
@@ -155,7 +169,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 	for _, event := range []string{"job-started", "job-completed"} {
 		var b bytes.Buffer
 		hookTmpl.Execute(&b, map[string]string{"Exe": exe, "Event": event, "State": k.e.State, "Name": s.Name})
-		path := filepath.Join(dir, "hooks", event+".sh")
+		path := filepath.Join(hooks, event+".sh")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
@@ -202,7 +216,7 @@ func (k *kind) Stop(ctx context.Context, name string) error {
 	if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return nil
+	return os.RemoveAll(k.hooksDir(name))
 }
 
 // fetch returns the path of the verified archive in cache/, downloading it
