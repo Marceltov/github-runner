@@ -211,7 +211,7 @@ func (f *File) Wanted(host string) ([]Wanted, error) {
 			out = append(out, Wanted{
 				Name: name, Kind: e.Kind, PAT: pat, Image: image,
 				RunnerVersion: e.RunnerVersion, Simulator: e.Simulator, Settings: string(settings),
-				Spec: runner.Spec{Scope: scope, Name: name, Labels: strings.Join(labels, ","), Group: group, Ephemeral: e.Ephemeral},
+				Spec: runner.Spec{Scope: scope, Name: name, Labels: strings.Join(labels, ","), Group: group, Ephemeral: e.Ephemeral, Settings: string(settings)},
 			})
 		}
 	}

@@ -25,6 +25,7 @@ type Spec struct {
 	Group     string
 	Ephemeral bool
 	Token     string // the PAT
+	Settings  string // the runners file's settings for this runner, canonical JSON
 }
 
 // Runner is one kind of runner (docker, macos).
@@ -191,10 +192,11 @@ func CommonEnv(kind string, s Spec) ([]string, map[string]string) {
 	} else {
 		repoURL = s.Scope.URL()
 	}
-	keys := []string{"RUNNER_KIND", "ACCESS_TOKEN", "RUNNER_SCOPE", "ORG_NAME", "REPO_URL", "RUNNER_NAME", "RUNNER_GROUP", "LABELS"}
+	keys := []string{"RUNNER_KIND", "ACCESS_TOKEN", "RUNNER_SCOPE", "ORG_NAME", "REPO_URL", "RUNNER_NAME", "RUNNER_GROUP", "LABELS", "SETTINGS"}
 	return keys, map[string]string{
 		"RUNNER_KIND": kind, "ACCESS_TOKEN": s.Token, "RUNNER_SCOPE": scope, "ORG_NAME": org,
 		"REPO_URL": repoURL, "RUNNER_NAME": s.Name, "RUNNER_GROUP": s.Group, "LABELS": s.Labels,
+		"SETTINGS": s.Settings,
 	}
 }
 

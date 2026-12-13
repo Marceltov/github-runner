@@ -171,7 +171,7 @@ func TestRegisterWritesFilesAndPlist(t *testing.T) {
 		t.Fatalf("config.sh: %v %v", st, err)
 	}
 	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
-	want := "RUNNER_KIND=macos\nACCESS_TOKEN=pat\nRUNNER_SCOPE=org\nORG_NAME=o\nREPO_URL=\nRUNNER_NAME=h-xcode-01\nRUNNER_GROUP=macos\nLABELS=xcode\nEPHEMERAL=true\nRUNNER_VERSION=2.330.0\nSIMULATOR=\n"
+	want := "RUNNER_KIND=macos\nACCESS_TOKEN=pat\nRUNNER_SCOPE=org\nORG_NAME=o\nREPO_URL=\nRUNNER_NAME=h-xcode-01\nRUNNER_GROUP=macos\nLABELS=xcode\nSETTINGS=\nEPHEMERAL=true\nRUNNER_VERSION=2.330.0\nSIMULATOR=\n"
 	if string(env) != want {
 		t.Fatalf(".env:\n%s", env)
 	}

@@ -28,7 +28,7 @@ func TestRegisterWritesRunnerDir(t *testing.T) {
 	}
 	dir := e.Dir("h-a")
 	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
-	want := "RUNNER_KIND=docker\nACCESS_TOKEN=pat\nRUNNER_SCOPE=org\nORG_NAME=o\nREPO_URL=\nRUNNER_NAME=h-a\nRUNNER_GROUP=Default\nLABELS=docker\nRUNNER_IMAGE=img:1\nEPHEMERAL=\n"
+	want := "RUNNER_KIND=docker\nACCESS_TOKEN=pat\nRUNNER_SCOPE=org\nORG_NAME=o\nREPO_URL=\nRUNNER_NAME=h-a\nRUNNER_GROUP=Default\nLABELS=docker\nSETTINGS=\nRUNNER_IMAGE=img:1\nEPHEMERAL=\n"
 	if string(env) != want {
 		t.Fatalf(".env:\n%s", env)
 	}

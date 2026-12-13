@@ -122,3 +122,10 @@ func TestDeregisterPatternRemoteOnly(t *testing.T) {
 		t.Fatalf("deleted %v", g.deleted)
 	}
 }
+
+func TestCommonEnvWritesSettings(t *testing.T) {
+	keys, vals := CommonEnv("docker", Spec{Scope: github.Scope{Org: "o"}, Name: "h-a-01", Settings: `{"kind":"docker"}`})
+	if keys[len(keys)-1] != "SETTINGS" || vals["SETTINGS"] != `{"kind":"docker"}` {
+		t.Fatalf("%v %v", keys, vals)
+	}
+}
