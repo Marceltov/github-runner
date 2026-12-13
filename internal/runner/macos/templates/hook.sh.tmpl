@@ -1,0 +1,3 @@
+#!/bin/sh
+# Called by actions/runner around every job (ACTIONS_RUNNER_HOOK_JOB_*).
+exec {{sh .Exe}} hook {{.Event}} --state-dir {{sh .State}} {{sh .Name}}

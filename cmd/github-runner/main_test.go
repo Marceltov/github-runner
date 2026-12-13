@@ -117,3 +117,34 @@ func TestDeregisterNameBeforeFlags(t *testing.T) {
 		t.Fatalf("code %d out %q err %q", code, out, stderr)
 	}
 }
+
+func TestRegisterMacOSFlagErrors(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	cases := []struct {
+		os   string
+		args []string
+	}{
+		{"linux", []string{"register", "macos", "--org", "o", "--name", "x", "--labels", "xcode"}},
+		{"darwin", []string{"register", "macos", "--org", "o", "--name", "x", "--labels", "xcode", "--image", "i"}},
+		{"darwin", []string{"register", "macos", "--org", "o", "--name", "x", "--labels", "xcode", "--runner-version", "latest"}},
+		{"darwin", []string{"register", "docker", "--org", "o", "--name", "x", "--labels", "l", "--runner-version", "2.1.0"}},
+	}
+	for _, c := range cases {
+		goos = c.os
+		h := newHarness(t)
+		if code, _, stderr := h.run(c.args...); code != 2 {
+			t.Errorf("%s %v: code %d, stderr %q", c.os, c.args, code, stderr)
+		}
+	}
+}
+
+func TestRegisterMacOSWarnsAboutDefaultGroup(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	goos = "darwin"
+	h := newHarness(t)
+	h.rec.Responses = map[string]system.Response{"xcrun": {Err: os.ErrNotExist}} // stop after the warning
+	_, out, _ := h.run("register", "macos", "--org", "o", "--name", "x", "--labels", "xcode")
+	if !strings.Contains(out, "runner group Default") {
+		t.Fatalf("no warning in %q", out)
+	}
+}

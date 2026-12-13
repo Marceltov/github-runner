@@ -59,23 +59,9 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) error {
 	if err := os.WriteFile(filepath.Join(dir, "job-completed-hook.sh"), jobCompletedHook, 0o755); err != nil {
 		return err
 	}
-	scope, org, repoURL := "repo", "", ""
-	if s.Scope.IsOrg() {
-		scope, org = "org", s.Scope.Org
-	} else {
-		repoURL = s.Scope.URL()
-	}
-	ephemeral := ""
-	if s.Ephemeral {
-		ephemeral = "true" // the image checks -n $EPHEMERAL, so non-ephemeral must be empty
-	}
-	err := config.WriteEnv(filepath.Join(dir, ".env"),
-		[]string{"RUNNER_KIND", "ACCESS_TOKEN", "RUNNER_SCOPE", "ORG_NAME", "REPO_URL", "RUNNER_NAME", "RUNNER_GROUP", "LABELS", "RUNNER_IMAGE", "EPHEMERAL"},
-		map[string]string{
-			"RUNNER_KIND": "docker", "ACCESS_TOKEN": s.Token, "RUNNER_SCOPE": scope, "ORG_NAME": org,
-			"REPO_URL": repoURL, "RUNNER_NAME": s.Name, "RUNNER_GROUP": s.Group, "LABELS": s.Labels,
-			"RUNNER_IMAGE": k.image, "EPHEMERAL": ephemeral,
-		})
+	keys, values := runner.CommonEnv("docker", s)
+	values["RUNNER_IMAGE"], values["EPHEMERAL"] = k.image, s.EphemeralValue()
+	err := config.WriteEnv(filepath.Join(dir, ".env"), append(keys, "RUNNER_IMAGE", "EPHEMERAL"), values)
 	if err != nil {
 		return err
 	}

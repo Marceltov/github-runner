@@ -181,3 +181,28 @@ func DeregisterPattern(ctx context.Context, e Env, kinds map[string]Runner, patt
 	match := func(n string) bool { return pattern.MatchString(n) && !handled[n] }
 	return removeRemote(ctx, e, *scope, token, match, "/"+pattern.String()+"/")
 }
+
+// CommonEnv is the start of every runner's .env: its kind, PAT, scope, name,
+// group and labels, in this order. Kinds append their own keys.
+func CommonEnv(kind string, s Spec) ([]string, map[string]string) {
+	scope, org, repoURL := "repo", "", ""
+	if s.Scope.IsOrg() {
+		scope, org = "org", s.Scope.Org
+	} else {
+		repoURL = s.Scope.URL()
+	}
+	keys := []string{"RUNNER_KIND", "ACCESS_TOKEN", "RUNNER_SCOPE", "ORG_NAME", "REPO_URL", "RUNNER_NAME", "RUNNER_GROUP", "LABELS"}
+	return keys, map[string]string{
+		"RUNNER_KIND": kind, "ACCESS_TOKEN": s.Token, "RUNNER_SCOPE": scope, "ORG_NAME": org,
+		"REPO_URL": repoURL, "RUNNER_NAME": s.Name, "RUNNER_GROUP": s.Group, "LABELS": s.Labels,
+	}
+}
+
+// EphemeralValue is EPHEMERAL's value: empty unless set, because the Docker image
+// checks -n $EPHEMERAL.
+func (s Spec) EphemeralValue() string {
+	if s.Ephemeral {
+		return "true"
+	}
+	return ""
+}

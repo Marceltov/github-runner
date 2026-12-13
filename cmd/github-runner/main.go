@@ -23,10 +23,14 @@ import (
 	"github.com/Marceltov/github-runner/internal/naming"
 	"github.com/Marceltov/github-runner/internal/runner"
 	"github.com/Marceltov/github-runner/internal/runner/docker"
+	"github.com/Marceltov/github-runner/internal/runner/macos"
 	"github.com/Marceltov/github-runner/internal/system"
 )
 
 var version = "dev"
+
+// goos is runtime.GOOS; tests change it.
+var goos = runtime.GOOS
 
 const usage = `usage: github-runner <command> [flags]
 
@@ -101,7 +105,7 @@ func newFlags(name string, e *runner.Env) (*flag.FlagSet, func()) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	stateDir := fs.String("state-dir", "", "state directory (default: $GITHUB_RUNNER_STATE_DIR, else per OS)")
-	return fs, func() { e.State = config.StateDir(*stateDir, runtime.GOOS, e.Home, os.Getenv) }
+	return fs, func() { e.State = config.StateDir(*stateDir, goos, e.Home, os.Getenv) }
 }
 
 func parse(fs *flag.FlagSet, args []string) error {
@@ -142,6 +146,7 @@ func scopeFlags(fs *flag.FlagSet) func(required bool) (*github.Scope, error) {
 func kinds(e runner.Env) map[string]runner.Runner {
 	return map[string]runner.Runner{
 		"docker": docker.New(e, docker.DefaultImage),
+		"macos":  macos.New(e, "", "", runtime.GOARCH),
 	}
 }
 
@@ -162,6 +167,8 @@ func cmdRegister(ctx context.Context, args []string, e runner.Env) error {
 	token := fs.String("token", "", "PAT to use instead of config.env")
 	patName := fs.String("pat-name", "GH_PAT", "config.env variable holding the PAT")
 	image := fs.String("image", docker.DefaultImage, "runner image (docker)")
+	runnerVersion := fs.String("runner-version", "", "actions/runner release, X.Y.Z (macos; default: the latest)")
+	simulator := fs.String("simulator", "", `simulator per job, "<device type>,<runtime>" (macos; default: the newest iPhone and iOS)`)
 	if err := parse(fs, args[1:]); err != nil {
 		return err
 	}
@@ -188,12 +195,25 @@ func cmdRegister(ctx context.Context, args []string, e runner.Env) error {
 	var k runner.Runner
 	switch kindName {
 	case "docker":
+		if set["runner-version"] || set["simulator"] {
+			return usagef("--runner-version and --simulator are only for macos runners")
+		}
 		k = docker.New(e, *image)
+	case "macos":
+		switch {
+		case goos != "darwin":
+			return usagef("macos runners run on macOS only")
+		case set["image"]:
+			return usagef("--image is only for docker runners")
+		case set["runner-version"] && !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(*runnerVersion):
+			return usagef("--runner-version must look like 2.330.0")
+		}
+		if s.IsOrg() && *group == "Default" {
+			e.Logf("Warning: runner group Default. Jobs run on this Mac without isolation; put macOS runners in a group limited to the repositories that need them (--group), not one public repositories can use.")
+		}
+		k = macos.New(e, *runnerVersion, *simulator, runtime.GOARCH)
 	default:
 		return usagef("unknown runner kind %q: docker or macos", kindName)
-	}
-	if set["image"] && kindName != "docker" {
-		return usagef("--image is only for docker runners")
 	}
 
 	if err := k.Preflight(ctx); err != nil {
