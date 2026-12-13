@@ -3,7 +3,7 @@
 [![Pairs with self-hosted-runner-selector](https://img.shields.io/badge/pairs_with-self--hosted--runner--selector-2088FF?logo=githubactions&logoColor=white)](https://github.com/Marceltov/self-hosted-runner-selector)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-One program that registers GitHub Actions self-hosted runners on a machine, in two kinds:
+One program that keeps a machine's GitHub Actions self-hosted runners as a file describes them, in two kinds:
 
 - **Docker runners**, each with **its own Docker-in-Docker daemon**, so jobs can build and run containers without
   touching the host or each other. Linux and macOS (Docker Desktop).
@@ -46,13 +46,28 @@ Put the PAT into `config.env` in the state directory (`/var/lib/github-runner` o
 GH_PAT=github_pat_...
 ```
 
-Register a Docker runner:
+Describe the runners in a file, `runners.yaml`:
 
-```bash
-github-runner register docker --org <ORG> --name builder --labels docker
+```yaml
+runners:
+  - name: builder
+    kind: docker
+    org: <ORG>
+    labels: [docker]
+    count: 2
+prune:
+  schedule: true
 ```
 
-It registers and starts. Target it from a workflow by its label:
+See what would change, then make it so:
+
+```bash
+github-runner apply runners.yaml --check
+github-runner apply runners.yaml
+```
+
+This machine now has two Docker runners, `<host>-builder-01` and `-02`, and the hourly prune. Target them from a workflow
+by their label:
 
 ```yaml
 jobs:
@@ -67,8 +82,15 @@ jobs:
 
 ## Native macOS runners
 
-```bash
-github-runner register macos --org <ORG> --name xcode --labels xcode --count 2 --ephemeral --group macos
+```yaml
+runners:
+  - name: xcode
+    kind: macos
+    org: <ORG>
+    group: macos
+    labels: [xcode]
+    count: 2
+    ephemeral: true
 ```
 
 A workflow asks for `runs-on: [self-hosted, macOS, xcode]` and keeps to its runner's build folder and simulator:
@@ -82,7 +104,7 @@ A workflow asks for `runs-on: [self-hosted, macOS, xcode]` and keeps to its runn
 
 **Jobs run on the Mac without isolation.** Put these runners in a runner group limited to the repositories that need
 them, never one that public repositories can use. See
-[DEPLOYMENT.md](DEPLOYMENT.md#native-macos-runners) before registering one.
+[DEPLOYMENT.md](DEPLOYMENT.md#native-macos-runners) before adding one.
 
 ## Never get stuck on an offline runner
 
@@ -121,37 +143,22 @@ jobs:
 
 ## Managing runners
 
-```bash
-github-runner register docker --org <ORG> --name builder --labels docker            # one runner: <host>-builder
-github-runner register docker --repo <owner>/<repo> --name builder --labels docker  # for one repository
-github-runner register docker --org <ORG> --name builder --labels docker --count 4  # <host>-builder-NN, numbered on
-github-runner list
-github-runner deregister <host>-builder
-github-runner deregister --pattern '^<host>-builder-' --org <ORG>                   # several, and leftovers on GitHub
-```
+The runners file is the only way to create, change or remove runners, like any infrastructure as code: change the
+file, run `apply` again. It removes the runners the file no longer lists, recreates the ones whose settings changed,
+creates the new ones and leaves the rest alone; a run with nothing to change changes nothing. `--check` (or
+`--dry-run`) prints the plan and stops. [examples/runners.yaml](examples/runners.yaml) shows every key.
 
-Names get this machine's hostname as prefix, so the same `--name` works on every machine. With `--count`, `--name` is a
-prefix numbered after the highest `<host>-<name>-NN` GitHub already has, so growing a fleet never collides.
-
-`deregister` stops the runner, removes its directory, and then removes its registration from GitHub if the runner didn't
-manage that itself. It reuses the PAT the runner was registered with; for a runner with no directory here, pass `--org`
-or `--repo`.
+Names get this machine's hostname as prefix, `<host>-<name>-NN`, so one file works on every machine.
 
 **Several organizations:** a fine-grained PAT covers one owner, so keep one variable per owner in `config.env`
-(`GH_PAT`, `GH_PAT_MYORG`, …) and pick it with `--pat-name GH_PAT_MYORG`.
+(`GH_PAT`, `GH_PAT_MYORG`, …) and name it in the entry with `pat: GH_PAT_MYORG`.
 
-Every command and flag is in [DEPLOYMENT.md](DEPLOYMENT.md#command-reference); `github-runner <command> -h` lists a
+**Disk:** each Docker runner's daemon keeps its own image cache; `prune: {schedule: true}` installs the hourly prune
+(cron on Linux, a LaunchAgent on macOS), `dind_only: true` leaves the host's own Docker alone. Details:
+[DEPLOYMENT.md](DEPLOYMENT.md#disk-management).
+
+Every key, command and flag is in [DEPLOYMENT.md](DEPLOYMENT.md#the-runners-file); `github-runner <command> -h` lists a
 command's flags.
-
-## Keeping disk in check
-
-Each Docker runner's daemon keeps its own image cache. Install the hourly prune once:
-
-```bash
-github-runner schedule      # cron on Linux, a LaunchAgent on macOS (prunes only the runners' daemons there)
-```
-
-Details: [DEPLOYMENT.md](DEPLOYMENT.md#disk-management).
 
 ## Contributing
 

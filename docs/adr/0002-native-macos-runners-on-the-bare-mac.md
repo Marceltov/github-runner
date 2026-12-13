@@ -27,7 +27,7 @@ repository, Spanwire/spanwire.
 
 ## Decision Outcome
 
-Chosen: `actions/runner` on the bare Mac. `register macos` downloads it (checked against the SHA-256 in the release
+Chosen: `actions/runner` on the bare Mac. `apply` downloads it for a `kind: macos` runner (checked against the SHA-256 in the release
 notes), and a LaunchAgent `com.github-runner.<name>` runs `github-runner run <name>`, which registers with `--replace` on
 every start (a registration GitHub dropped comes back by itself), runs `run.sh`, and for an ephemeral runner registers
 again after every job. The runner updates itself (no `--disableupdate`), since GitHub stops sending jobs to a runner more
@@ -36,7 +36,7 @@ than 30 days behind. A LaunchAgent, not a LaunchDaemon: the simulators and the k
 Jobs on different runners stay apart where Xcode would let them collide: each runner has its own build folder
 (`$DERIVED_DATA_PATH`, kept between jobs) and, through `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `_COMPLETED`, a fresh
 simulator named after it (`$SIMULATOR_NAME`) for every job. The runners go in a runner group limited to the repositories
-that need them; `register macos` warns about the Default group.
+that need them; `apply` warns about the Default group.
 
 A VM per job isolates completely, but Apple's license allows 2 macOS VMs per Mac at once and an Xcode image is 60–100 GB;
 it can be added later as another kind. The shell version would have been written twice.

@@ -1,0 +1,40 @@
+# The runners this machine should have. `github-runner apply runners.yaml`
+# creates, changes and removes runners until the machine matches this file;
+# `--check` prints what it would do and changes nothing.
+#
+# Every runner is named <hostname>-<name>-NN, 01 up to count.
+runners:
+  # Three Docker runners for the organization, each with its own
+  # Docker-in-Docker, one job per registration.
+  - name: spanwire
+    kind: docker
+    org: Spanwire
+    labels: [docker]
+    count: 3
+    ephemeral: true
+
+  # Two native macOS runners for Xcode jobs (macOS only). Keep them in a
+  # runner group limited to the repositories that need them: jobs run on the
+  # Mac without isolation.
+  - name: xcode
+    kind: macos
+    org: Spanwire
+    group: macos
+    labels: [xcode]
+    count: 2
+    ephemeral: true
+    # simulator: "iPhone 17,iOS 26.1"   # default: the newest iPhone and iOS
+    # runner_version: 2.330.0           # default: the latest actions/runner
+
+  # A runner for one repository, with the PAT for that owner.
+  - name: builder
+    kind: docker
+    repo: someone/project
+    labels: [docker]
+    pat: GH_PAT_SOMEONE
+
+# The hourly prune of the Docker runners' disks. dind_only leaves the host's
+# own Docker alone (a machine used for other work).
+prune:
+  schedule: true
+  dind_only: false

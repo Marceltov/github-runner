@@ -118,3 +118,13 @@ func TestSettingsStable(t *testing.T) {
 		t.Fatalf("%s", wa[0].Settings)
 	}
 }
+
+func TestExampleFileLoads(t *testing.T) {
+	f, err := Load("../../examples/runners.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := f.Wanted("h"); len(w) != 6 {
+		t.Fatalf("%d runners", len(w))
+	}
+}

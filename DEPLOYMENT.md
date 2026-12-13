@@ -8,6 +8,7 @@ deep dive.
 
 - [PATs and `config.env`](#pats-and-configenv)
 - [The state directory](#the-state-directory)
+- [The runners file](#the-runners-file)
 - [Command reference](#command-reference)
 - [Labels: one is enough](#labels-one-is-enough)
 - [Per-runner isolation depends on DOCKER_HOST](#per-runner-isolation-depends-on-docker_host)
@@ -29,15 +30,16 @@ Each PAT is a fine-grained GitHub token, scoped to one org/owner:
 - org-scoped runners: **Organization permissions → Self-hosted runners: Read and write**
 - repo-scoped runners: **Repository permissions → Administration: Read and write**
 
-Since a fine-grained PAT only ever covers one owner, registering against multiple orgs/owners means storing multiple
-variables in `config.env` (one per owner) and telling `register` which one to use with `--pat-name`:
+Since a fine-grained PAT only ever covers one owner, runners for several orgs/owners need one variable per owner in
+`config.env`; a runner's `pat:` in the runners file names the variable (default `GH_PAT`):
 
 ```bash
 GH_PAT=...                 # default org/owner
-GH_PAT_MYORG=...           # a second org/owner
+GH_PAT_MYORG=...           # a second org/owner: pat: GH_PAT_MYORG
 ```
 
-`--token <PAT>` uses a PAT directly instead. A 401, 403 or 404 from GitHub ends with the permission the PAT is missing.
+The PATs stay out of the runners file, so the file can live in a repository. A 401, 403 or 404 from GitHub ends with the
+permission the PAT is missing.
 
 For the read-only token used by the
 [fallback selector action](README.md#never-get-stuck-on-an-offline-runner) (`RUNNER_CHECK_TOKEN`), see the
@@ -51,52 +53,78 @@ Everything the program keeps lives in one directory: `--state-dir`, else `$GITHU
 ```
 config.env          PATs (mode 600)
 compose.yaml        the shared network and registry mirror (Docker runners)
-runners/<name>/     one directory per runner; its .env holds the PAT it was registered with (mode 600)
+runners/<name>/     one directory per runner; its .env holds the PAT it was registered with and the
+                    runners file's settings for it (SETTINGS), mode 600
 cache/              downloaded actions/runner archives (macOS runners), kept only after their SHA-256 matched
 ```
 
-The program writes every file there from templates built into it; nothing is read from a checkout.
+The program writes every file there from templates built into it; nothing is read from a checkout. The runners file
+itself can live anywhere.
+
+## The runners file
+
+The runners file says which runners a machine has; [examples/runners.yaml](examples/runners.yaml) shows every key.
+It is the only way to create or remove runners: what the file doesn't list, `apply` removes.
+
+| Key               | Meaning                                                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`            | Lowercase letters, digits and dashes. The runners are named `<hostname>-<name>-NN`, `01` up to `count`, so one file works on every machine.            |
+| `kind`            | `docker` or `macos` (macOS only).                                                                                                                      |
+| `org` / `repo`    | Register in an organization, or in one repository (`owner/name`). One of the two.                                                                      |
+| `labels`          | Custom labels, a list (see below: one is usually enough).                                                                                              |
+| `count`           | How many runners (default 1).                                                                                                                          |
+| `group`           | Runner group, `org` only (default `Default`).                                                                                                          |
+| `ephemeral`       | One job per registration (see the gotcha below for Docker runners).                                                                                    |
+| `pat`             | The `config.env` variable holding the PAT (default `GH_PAT`).                                                                                          |
+| `image`           | Docker runners: the runner image (default `myoung34/github-runner:ubuntu-noble`).                                                                      |
+| `runner_version`  | macOS runners: the `actions/runner` release, `X.Y.Z` (default: the latest).                                                                            |
+| `simulator`       | macOS runners: the simulator created for every job, as `xcrun simctl list` names them (e.g. `iPhone 17,iOS 26.1`; default: the newest iPhone and iOS). |
+| `prune.schedule`  | Install the hourly [prune](#disk-management) (cron on Linux, a LaunchAgent on macOS); `false` removes it.                                              |
+| `prune.dind_only` | The prune leaves the host's own Docker alone.                                                                                                          |
+
+An unknown key or an invalid entry fails with its line, before anything changes.
+
+`github-runner apply runners.yaml` then:
+
+1. reads every PAT the file names from `config.env` and checks the machine for every kind it will create (Xcode for
+   macOS runners); a missing PAT or a failed check stops it before the first change;
+2. compares the file with `runners/`: a runner the file doesn't list is **removed**, one whose settings changed (its
+   `.env` keeps them as `SETTINGS`) is **recreated**, a missing one is **created**, the rest stay untouched;
+3. prints the plan, for example:
+
+   ```
+     - remove h-spanwire-04
+     ~ recreate h-xcode-01 (labels: ["xcode"] → ["ios","xcode"])
+     + create h-xcode-02
+     - delete h-old-01 from org Spanwire (offline, no runner here)
+     ~ install the hourly prune (--dind-only)
+     (3 unchanged)
+   ```
+
+4. carries it out in that order. Removing stops the runner (it de-registers on a graceful shutdown), deletes
+   `runners/<name>/`, and removes the registration from GitHub if it is still there. Creating starts the runner: for a
+   Docker runner the `github-dind-<name>` + `github-runner-<name>` pair (`docker logs -f github-runner-<name>`), for a
+   macOS runner its LaunchAgent;
+5. deletes registrations left on GitHub, in the scopes the file names, that carry this machine's prefix, are offline and
+   have neither a runner here nor an entry in the file (a machine that lost its state directory). Online ones are left
+   alone: another machine whose hostname begins with this one's may own them;
+6. installs, updates or removes the hourly prune as `prune:` says.
+
+A run with nothing to change prints `Nothing to change.` and runs no command but reads. `--check` (or `--dry-run`)
+stops after the plan. A step that fails doesn't stop the others; `apply` reports every failure and exits 1.
 
 ## Command reference
 
 ```bash
-github-runner register docker|macos (--org <ORG> | --repo <owner>/<repo>) --name <name> --labels <a,b> [flags]
-github-runner deregister <name> [--org <ORG> | --repo <owner>/<repo>] [--token <PAT>]
-github-runner deregister --pattern <regex> [--org <ORG> | --repo <owner>/<repo>]
+github-runner apply <file> [--check | --dry-run]
 github-runner list
 github-runner prune [--dind-only] [--max-age 24h] [--threshold 80]
-github-runner schedule [--remove]
 github-runner run <name>                                 # launchd runs this for a macOS runner
 github-runner hook job-started|job-completed <name>      # a macOS runner runs this around every job
 github-runner version
 ```
 
-Every command takes `--state-dir`.
-
-| `register` flag            | Meaning                                                                                                                                                |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--org <ORG>`              | Register in an organization.                                                                                                                           |
-| `--repo <owner>/<repo>`    | Register in one repository.                                                                                                                            |
-| `--name <name>`            | Runner name, prefixed with the machine's hostname.                                                                                                     |
-| `--labels a,b,c`           | Custom labels (see below: one is usually enough).                                                                                                      |
-| `--count <N>`              | Register N runners; `--name` becomes a prefix, numbered after whatever already exists on GitHub matching `<hostname>-<name>-NN`.                       |
-| `--group <name>`           | Runner group, `--org` only (default `Default`).                                                                                                        |
-| `--ephemeral`              | One job per registration (see the gotcha below for Docker runners).                                                                                    |
-| `--pat-name <VAR>`         | `config.env` variable holding the PAT (default `GH_PAT`).                                                                                              |
-| `--token <PAT>`            | Use this PAT instead of `config.env`.                                                                                                                  |
-| `--image <image>`          | Docker runners: the runner image (default `myoung34/github-runner:ubuntu-noble`).                                                                      |
-| `--runner-version <X.Y.Z>` | macOS runners: the `actions/runner` release (default: the latest).                                                                                     |
-| `--simulator <dev>,<rt>`   | macOS runners: the simulator created for every job, as `xcrun simctl list` names them (e.g. `iPhone 17,iOS 26.1`; default: the newest iPhone and iOS). |
-
-`register` checks the PAT against the GitHub API first, then creates `runners/<name>/` and starts the runner. For a Docker
-runner that is the `github-dind-<name>` + `github-runner-<name>` pair; follow its log with
-`docker logs -f github-runner-<name>`.
-
-`deregister <name>` stops the runner (it de-registers from GitHub on a graceful shutdown), deletes `runners/<name>/`, and
-then asks GitHub whether the registration is really gone, removing it if not. For a name with no directory here, pass
-`--org` or `--repo`. `--pattern` does the same for every local runner whose name matches; with `--org` or `--repo` it also
-removes matching registrations that have no directory here (orphans from another machine). Without them it touches only
-local runners.
+Every command takes `--state-dir`. `list` shows the runners in `runners/` and what GitHub says about each.
 
 ## Labels: one is enough
 
@@ -167,7 +195,7 @@ container and prunes unused networks on that runner's own dind, so the next job
 starts from an empty daemon.
 
 This exists because dind is shared across every job scheduled onto a runner
-slot and is _not_ recreated between them, even with `--ephemeral` (which
+slot and is _not_ recreated between them, even with `ephemeral: true` (which
 recycles only the runner container — see the next section). A job that fails
 before reaching its own cleanup, or whose `docker compose down` silently fails
 to actually stop something, would otherwise leave containers that block the
@@ -178,7 +206,7 @@ Images and build cache are deliberately **not** touched (no `system prune`), so
 builds stay warm across jobs; disk is handled separately by the hourly prune
 (see [Disk management](#disk-management)).
 
-`register docker` writes the hook into each `runners/<name>/` directory and the
+`apply` writes the hook into each Docker runner's `runners/<name>/` directory and the
 compose template mounts it read-only, so it needs no setup. You can confirm it
 is running from a job's own log on GitHub:
 
@@ -190,20 +218,20 @@ A job completed hook has been configured by the self-hosted runner administrator
 
 ## Ephemeral vs persistent runners (the EPHEMERAL gotcha)
 
-Pass `--ephemeral` to `register docker` for a runner that de-registers after one
+Set `ephemeral: true` on a Docker runner for one that de-registers after one
 job — worth it for anything that might see untrusted/fork-PR code. It
 self-sustains via `restart: unless-stopped`: the runner process exits after a
 job, the container restarts, and the entrypoint re-registers fresh with
 `--replace`. Note the `dind` sidecar is _not_ recycled on that cycle — only the
 runner container restarts — so a job's Docker **layers** can still be visible to
-the next job on the same daemon even with `--ephemeral`. Leftover _containers_
+the next job on the same daemon even with `ephemeral: true`. Leftover _containers_
 and networks are handled separately, by the job-completed hook (see
 [Fresh dind state between jobs](#fresh-dind-state-between-jobs)); images and
 build cache are intentionally kept so builds stay warm.
 
 **The gotcha:** `myoung34/github-runner`'s entrypoint checks `-n "$EPHEMERAL"`
 — i.e. _is the variable set to anything_ — not its value. So `EPHEMERAL=false`
-(a non-empty string) still passes `--ephemeral`, silently self-destructing
+(a non-empty string) still passes `--ephemeral` to the runner, silently self-destructing
 every runner after its first job. A **persistent** runner needs the variable
 left **empty**, which is why the generated `.env` and the compose template's
 `${EPHEMERAL:-}` default both leave it blank rather than `false`. (`${VAR:-default}`
@@ -228,7 +256,7 @@ while the same mount at `/runner/work` is untouched.
 
 Each dind sidecar keeps its own image cache; the shared `registry-mirror`
 service (Docker Hub pull-through cache) means only the first runner to pull an
-image hits the internet. Prune per-runner caches on a schedule: `github-runner schedule`
+image hits the internet. Prune per-runner caches on a schedule: `prune: {schedule: true}` in the runners file
 installs the hourly job, a root crontab line on Linux and a LaunchAgent on macOS (see
 [Running on macOS](#running-on-macos)):
 
@@ -253,8 +281,8 @@ actual condition a prune is protecting against.
 By default `prune` also runs the host-level prune after the sidecars
 — fine on a dedicated runner host, but on a machine you also develop on it can
 still touch images/build cache from unrelated projects. Pass `--dind-only` to
-prune just the `github-dind-*` sidecar caches and skip the host-level prune.
-The macOS schedule uses `--dind-only` for exactly this reason. `--max-age` and `--threshold` override the two
+prune just the `github-dind-*` sidecar caches and skip the host-level prune;
+`prune: {dind_only: true}` makes the schedule do the same. `--max-age` and `--threshold` override the two
 environment variables.
 
 ## Disk writes: what a workflow keeps between jobs
@@ -303,13 +331,13 @@ fine inside Docker Desktop's Linux VM.
 ```bash
 brew install --cask docker   # if Docker Desktop isn't already installed
 brew install marceltov/tap/github-runner
-github-runner register docker --org <ORG> --name <name> --labels docker
+github-runner apply runners.yaml   # with a kind: docker entry
 ```
 
 **Hourly prune on macOS: launchd, not cron.** Modern macOS (Ventura+) restricts background `cron` unless the app running
-it has **Full Disk Access**, so a cron job silently doesn't run. `github-runner schedule` on macOS installs a per-user
-LaunchAgent (`com.github-runner.prune-dind`, `~/Library/LaunchAgents/`) that runs `github-runner prune --dind-only`
-hourly, logging to `~/Library/Logs/prune-github-runner.log`. No root, no Full Disk Access. Its `PATH` includes Docker
+it has **Full Disk Access**, so a cron job silently doesn't run. On macOS `prune: {schedule: true}` installs a per-user
+LaunchAgent (`com.github-runner.prune-dind`, `~/Library/LaunchAgents/`) that runs `github-runner prune` hourly (with
+`--dind-only` when `dind_only: true`, which a Mac you also work on wants), logging to `~/Library/Logs/prune-github-runner.log`. No root, no Full Disk Access. Its `PATH` includes Docker
 Desktop's locations. Test a run immediately with:
 
 ```bash
@@ -321,11 +349,18 @@ launchctl kickstart -p gui/$(id -u)/com.github-runner.prune-dind
 The Docker runners are Linux, also on a Mac. A job that needs macOS itself (`xcodebuild`, the iOS simulators) needs a
 runner on the Mac's own macOS ([ADR 0002](docs/adr/0002-native-macos-runners-on-the-bare-mac.md)):
 
-```bash
-github-runner register macos --org <ORG> --name xcode --labels xcode --count 2 --ephemeral --group macos
+```yaml
+runners:
+  - name: xcode
+    kind: macos
+    org: <ORG>
+    group: macos
+    labels: [xcode]
+    count: 2
+    ephemeral: true
 ```
 
-`register macos` first checks that `xcrun simctl` works (Xcode installed, license accepted, first launch done). It
+For a macOS runner, `apply` first checks that `xcrun simctl` works (Xcode installed, license accepted, first launch done). It
 downloads GitHub's `actions/runner` build for the Mac, checks it against the SHA-256 in the release notes, unpacks it
 into `runners/<name>/runner/`, and installs and starts a per-user LaunchAgent `com.github-runner.<name>` that runs
 `github-runner run <name>`. GitHub adds the labels `self-hosted`, `macOS` and `ARM64` (or `X64`) itself, so a workflow
@@ -335,7 +370,7 @@ asks for `runs-on: [self-hosted, macOS, xcode]`. Logs go to `~/Library/Logs/gith
 registration token with the runner's PAT, runs `config.sh --replace` and then `run.sh`. It registers on **every start**,
 so a registration GitHub dropped (a runner offline for 14 days, or deleted in the UI) comes back by itself. An ephemeral
 runner registers again after every job. It waits 60 s after a failed registration and 30 s after a failed run before
-trying again; a persistent runner leaves restarting to launchd. launchd's SIGTERM (logging out, `deregister`) is passed
+trying again; a persistent runner leaves restarting to launchd. launchd's SIGTERM (logging out, `apply` removing the runner) is passed
 to the runner, which de-registers when idle. The runner **updates itself**: GitHub stops sending jobs to a runner more
 than 30 days behind the newest release.
 
@@ -345,7 +380,7 @@ than 30 days behind the newest release.
 - `DERIVED_DATA_PATH`: the runner's own build folder, kept between jobs so builds stay warm. Pass it as
   `-derivedDataPath "$DERIVED_DATA_PATH"`; a job that doesn't shares Xcode's default folder with every other runner.
 - `SIMULATOR_NAME`: before every job, `hook job-started` deletes any simulator of that name and creates a fresh one
-  (`--simulator`, default the newest iPhone and the newest iOS installed); `hook job-completed` deletes it again. Use it as
+  (`simulator:`, default the newest iPhone and the newest iOS installed); `hook job-completed` deletes it again. Use it as
   `-destination "platform=iOS Simulator,name=$SIMULATOR_NAME"`. A hook never fails the job; problems show in the job's
   log.
 
@@ -366,12 +401,12 @@ belong to a logged-in session, and a LaunchDaemon gets neither.
 
 **There is no isolation.** A job runs as the user who registered the runner, directly on the host: it can read that
 user's home directory, SSH keys, keychain, other repositories, and the runner's own `.env` with its PAT. What it
-installs or leaves in `~/Library` stays for the next job. `--ephemeral` gives a fresh _registration_ per job, not a fresh
+installs or leaves in `~/Library` stays for the next job. `ephemeral: true` gives a fresh _registration_ per job, not a fresh
 machine. So:
 
 - **Runner group:** put the runners in a group limited to the repositories that need them, never one public
   repositories can use: a `pull_request` workflow runs the workflow file from the pull request, so a fork could change
-  `runs-on` to `[self-hosted, macOS]`. `register macos` warns when `--group` is `Default`.
+  `runs-on` to `[self-hosted, macOS]`. `apply` warns when a macOS runner's `group` is `Default`.
 - **PAT:** a fine-grained PAT that can only manage self-hosted runners of that one organization, so a job that reads it
   can do nothing else.
 - **User:** where you can, register under a separate macOS user that has nothing else on it, and leave it logged in (fast
@@ -389,8 +424,8 @@ its runners in the state directory instead and does not manage the old ones. To 
 
 1. In the old checkout: `./deregister.sh --pattern '<names>' --scope org --org <ORG>`, and remove the old prune schedule
    (`./install-cron.sh --remove` or `./install-launchd.sh --remove`).
-2. Install the program, put the PAT into `config.env`, and register again with `github-runner register docker …` and
-   `github-runner schedule`.
+2. Install the program, put the PAT into `config.env`, write a runners file (with `prune: {schedule: true}` if the
+   machine had the prune), and run `github-runner apply` on it.
 
 The shared network and registry mirror keep their names (`github_runner_network`, `github-runner-registry-mirror`), so
 the mirror's cache survives the move.
