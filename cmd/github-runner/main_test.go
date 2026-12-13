@@ -175,3 +175,19 @@ func TestHookCommandExitsZeroOnError(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneAndScheduleCommands(t *testing.T) {
+	defer func(g string) { goos = g }(goos)
+	goos = "darwin"
+	h := newHarness(t)
+	h.env.Executable = "/usr/local/bin/github-runner"
+	if code, _, stderr := h.run("prune", "--dind-only", "--max-age", "12h"); code != 0 {
+		t.Fatalf("prune: %d %s", code, stderr)
+	}
+	if code, _, stderr := h.run("schedule"); code != 0 {
+		t.Fatalf("schedule: %d %s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(h.env.Home, "Library", "LaunchAgents", "com.github-runner.prune-dind.plist")); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -21,9 +22,11 @@ import (
 	"github.com/Marceltov/github-runner/internal/config"
 	"github.com/Marceltov/github-runner/internal/github"
 	"github.com/Marceltov/github-runner/internal/naming"
+	"github.com/Marceltov/github-runner/internal/prune"
 	"github.com/Marceltov/github-runner/internal/runner"
 	"github.com/Marceltov/github-runner/internal/runner/docker"
 	"github.com/Marceltov/github-runner/internal/runner/macos"
+	"github.com/Marceltov/github-runner/internal/schedule"
 	"github.com/Marceltov/github-runner/internal/system"
 )
 
@@ -41,6 +44,8 @@ const usage = `usage: github-runner <command> [flags]
   run <name>              keep a macos runner registered and running (launchd runs this)
   hook job-started|job-completed <name>
                           a macos runner's fresh simulator per job (the runner runs this)
+  prune [--dind-only]     prune the Docker runners' disks (and the host's)
+  schedule [--remove]     run prune hourly (cron on Linux, a LaunchAgent on macOS)
   version
 
 Run "github-runner <command> -h" for a command's flags.
@@ -87,6 +92,10 @@ func run(ctx context.Context, args []string, e runner.Env, stdout, stderr io.Wri
 		err = cmdList(ctx, args[1:], e)
 	case "run":
 		err = cmdRun(ctx, args[1:], e)
+	case "prune":
+		err = cmdPrune(ctx, args[1:], e)
+	case "schedule":
+		err = cmdSchedule(ctx, args[1:], e)
 	case "hook":
 		// A hook never fails the job: report and exit 0.
 		if err := cmdHook(ctx, args[1:], e); err != nil {
@@ -384,4 +393,34 @@ func cmdHook(ctx context.Context, args []string, e runner.Env) error {
 		return macos.JobCompleted(ctx, e, name)
 	}
 	return usagef("unknown hook %q: job-started or job-completed", event)
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func cmdPrune(ctx context.Context, args []string, e runner.Env) error {
+	fs, finish := newFlags("prune", &e)
+	defer finish()
+	dindOnly := fs.Bool("dind-only", false, "only the github-dind-* sidecars, not the host (a machine used for other work)")
+	maxAge := fs.String("max-age", envOr("PRUNE_MAX_AGE", "24h"), "keep what is newer ($PRUNE_MAX_AGE)")
+	threshold, _ := strconv.Atoi(envOr("PRUNE_DISK_THRESHOLD_PCT", "80"))
+	pct := fs.Int("threshold", threshold, "full sweep at or above this disk use in % ($PRUNE_DISK_THRESHOLD_PCT)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	return prune.Run(ctx, e.Exec, e.Out, *dindOnly, *maxAge, *pct)
+}
+
+func cmdSchedule(ctx context.Context, args []string, e runner.Env) error {
+	fs, finish := newFlags("schedule", &e)
+	defer finish()
+	remove := fs.Bool("remove", false, "remove the hourly prune")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	return schedule.Install(ctx, e, goos, *remove)
 }
