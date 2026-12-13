@@ -19,7 +19,7 @@ github-runner: one Go program that keeps a machine's GitHub Actions self-hosted 
 - `internal/manifest` reads and checks the runners file; `internal/apply` compares it with the runners here (`Plan`) and converges (`Apply`). The file is the only way to create or remove runners (ADR 0003).
 - `internal/runner`: the `Runner` interface (`Preflight`, `Register`, `Stop`), the runner directory, deregistering. One package per kind: `internal/runner/docker`, `internal/runner/macos`. A new kind is a new package, a `kind` value in `manifest` and a line in `apply.kindFor`.
 - `internal/system` is the only place that runs other programs; `internal/github` the only place that calls GitHub. Tests use `system.Recorder` and `httptest`.
-- Everything the program writes comes from `templates/` folders embedded with `go:embed`. State lives in one directory (`internal/config.StateDir`), never in the checkout; only a macOS runner's job hooks live outside it, in a path without whitespace (`macos.hooksDir`).
+- Everything the program writes comes from `templates/` folders embedded with `go:embed`. State lives in one directory (`internal/config.StateDir`), never in the checkout; only a macOS runner's job hooks and work directory live outside it, in paths without whitespace (`macos.hooksDir`, `macos.workDir`).
 - Docker runner templates (`internal/runner/docker/templates/`) carry the reasons for their settings in comments: read them before changing one.
 
 ## Rules

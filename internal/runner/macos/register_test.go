@@ -189,6 +189,10 @@ func TestRegisterWritesFilesAndPlist(t *testing.T) {
 			t.Fatalf("runner/.env lacks %q:\n%s", line, jobEnv)
 		}
 	}
+	// Every run: step is a script in the work directory, run the same way.
+	if _, err := os.Stat(filepath.Join(f.e.Home, ".local", "share", "github-runner", "work", "h-xcode-01")); err != nil {
+		t.Fatalf("work directory: %v", err)
+	}
 	hook, _ := os.ReadFile(filepath.Join(hooks, "job-started.sh"))
 	if !strings.Contains(string(hook), "'/opt/homebrew/bin/github-runner' hook job-started --state-dir '"+f.e.State+"' 'h-xcode-01'") {
 		t.Fatalf("hook:\n%s", hook)
@@ -235,16 +239,20 @@ func TestStopBootsOut(t *testing.T) {
 	}
 }
 
-func TestStopRemovesHooks(t *testing.T) {
+func TestStopRemovesHooksAndWork(t *testing.T) {
 	f := newFixture(t)
 	hooks := filepath.Join(f.e.Home, ".local", "share", "github-runner", "hooks", "h-a")
+	work := filepath.Join(f.e.Home, ".local", "share", "github-runner", "work", "h-a")
 	os.MkdirAll(hooks, 0o755)
 	os.WriteFile(filepath.Join(hooks, "job-started.sh"), []byte("x"), 0o755)
+	os.MkdirAll(filepath.Join(work, "_temp"), 0o755)
 	if err := f.k.Stop(context.Background(), "h-a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(hooks); !os.IsNotExist(err) {
-		t.Fatal("hooks still there")
+	for _, d := range []string{hooks, work} {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Fatalf("%s still there", d)
+		}
 	}
 }
 

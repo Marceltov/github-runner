@@ -94,13 +94,19 @@ func (k *kind) plistPath(name string) string {
 	return filepath.Join(k.e.Home, "Library", "LaunchAgents", k.label(name)+".plist")
 }
 
-// hooksDir holds a runner's two hook scripts. actions/runner runs a hook as
-// `bash -e <path>` without quoting the path (ScriptHandler.cs), so the path
-// must not contain whitespace, and the macOS state directory
-// (~/Library/Application Support/github-runner) does: the hooks are the one
-// thing kept outside it.
-func (k *kind) hooksDir(name string) string {
-	return filepath.Join(k.e.Home, ".local", "share", "github-runner", "hooks", name)
+// actions/runner runs a job hook and every `run:` step as `bash -e <path>`
+// without quoting the path (ScriptHandler.cs), and a step's script is written
+// into the work directory's _temp. Neither path may contain whitespace, and the
+// macOS state directory (~/Library/Application Support/github-runner) does: a
+// runner's hooks and work directory are the two things kept outside it.
+func (k *kind) hooksDir(name string) string { return hooksDir(k.e.Home, name) }
+
+func hooksDir(home, name string) string {
+	return filepath.Join(home, ".local", "share", "github-runner", "hooks", name)
+}
+
+func workDir(home, name string) string {
+	return filepath.Join(home, ".local", "share", "github-runner", "work", name)
 }
 
 func (k *kind) domain() string { return fmt.Sprintf("gui/%d", k.e.UID) }
@@ -120,9 +126,11 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 	if _, err := os.Stat(dir); err == nil {
 		return fmt.Errorf("%s already exists: pick another --name, or deregister %s first", dir, s.Name)
 	}
-	hooks := k.hooksDir(s.Name)
-	if strings.ContainsAny(hooks, " \t\n") {
-		return fmt.Errorf("%s contains whitespace, which actions/runner cannot run a job hook from", hooks)
+	hooks, work := k.hooksDir(s.Name), workDir(k.e.Home, s.Name)
+	for _, d := range []string{hooks, work} {
+		if strings.ContainsAny(d, " \t\n") {
+			return fmt.Errorf("%s contains whitespace, which actions/runner cannot run a job's scripts from", d)
+		}
 	}
 	release, err := k.e.GitHub(s.Token).RunnerRelease(ctx, k.version, k.platform)
 	if err != nil {
@@ -136,6 +144,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 		if err != nil {
 			os.RemoveAll(dir)
 			os.RemoveAll(hooks)
+			os.RemoveAll(work)
 		}
 	}()
 	k.e.Logf("==> Unpacking actions/runner v%s into %s", release.Version, dir)
@@ -177,7 +186,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 			return err
 		}
 	}
-	for _, d := range []string{filepath.Join(dir, "work"), filepath.Join(dir, "DerivedData"), filepath.Join(k.e.Home, "Library", "Logs")} {
+	for _, d := range []string{work, filepath.Join(dir, "DerivedData"), filepath.Join(k.e.Home, "Library", "Logs")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
@@ -216,6 +225,7 @@ func (k *kind) Stop(ctx context.Context, name string) error {
 	if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	os.RemoveAll(workDir(k.e.Home, name))
 	return os.RemoveAll(k.hooksDir(name))
 }
 
