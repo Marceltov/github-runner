@@ -99,6 +99,7 @@ func TestStableExecutable(t *testing.T) {
 		"/opt/homebrew/Cellar/github-runner/0.1.0/bin/github-runner": "/opt/homebrew/bin/github-runner",
 		"/usr/local/Cellar/github-runner/0.2.0/bin/github-runner":    "/usr/local/bin/github-runner",
 		"/usr/local/bin/github-runner":                               "/usr/local/bin/github-runner",
+		"/opt/homebrew/Caskroom/github-runner/0.1.0/github-runner":   "/opt/homebrew/bin/github-runner",
 	}
 	for in, want := range cases {
 		if got := StableExecutable(in); got != want {
