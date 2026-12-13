@@ -182,7 +182,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 		return err
 	}
 	k.e.Logf("==> Starting LaunchAgent %s", k.label(s.Name))
-	_ = k.e.Exec.Run(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", k.domain(), plist}})
+	_, _ = k.e.Exec.Output(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", k.domain(), plist}}) // fails, noisily, when not loaded
 	if err := k.e.Exec.Run(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootstrap", k.domain(), plist}}); err != nil {
 		os.Remove(plist)
 		return err
@@ -196,7 +196,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 
 func (k *kind) Stop(ctx context.Context, name string) error {
 	plist := k.plistPath(name)
-	_ = k.e.Exec.Run(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", k.domain(), plist}})
+	_, _ = k.e.Exec.Output(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", k.domain(), plist}}) // fails, noisily, when not loaded
 	if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
 		return err
 	}

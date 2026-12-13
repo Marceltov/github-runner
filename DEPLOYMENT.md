@@ -371,7 +371,7 @@ registration token with the runner's PAT, runs `config.sh --replace` and then `r
 so a registration GitHub dropped (a runner offline for 14 days, or deleted in the UI) comes back by itself. An ephemeral
 runner registers again after every job. It waits 60 s after a failed registration and 30 s after a failed run before
 trying again; a persistent runner leaves restarting to launchd. launchd's SIGTERM (logging out, `apply` removing the runner) is passed
-to the runner, which de-registers when idle. The runner **updates itself**: GitHub stops sending jobs to a runner more
+to the runner, which finishes or cancels its job and stops; it keeps its registration, which `apply` then deletes on GitHub. The runner **updates itself**: GitHub stops sending jobs to a runner more
 than 30 days behind the newest release.
 
 **Several Xcode jobs at once.** Each runner has its own folders and simulator, given to every job through
