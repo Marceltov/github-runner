@@ -221,3 +221,21 @@ func TestApplyRefusesMacOSRunnersOffMacOS(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestApplyRetriesAFailedCreate(t *testing.T) {
+	f := newFake(t)
+	dir := f.env.Dir("h-a-01")
+	up := "docker compose -f " + filepath.Join(dir, "docker-compose.yaml") + " --env-file " + filepath.Join(dir, ".env") + " up -d"
+	f.rec.Responses = map[string]system.Response{up: {Err: os.ErrPermission}}
+	m := f.file("runners:\n  - {name: a, kind: docker, org: o, labels: [docker]}\n")
+	if err := f.apply(m, false); err == nil || !strings.Contains(err.Error(), "create h-a-01") {
+		t.Fatalf("err %v", err)
+	}
+	f.rec.Responses = nil
+	if err := f.apply(m, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "+ create h-a-01") {
+		t.Fatalf("second run did not create again:\n%s", f.out)
+	}
+}

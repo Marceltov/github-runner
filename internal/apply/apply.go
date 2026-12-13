@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -111,6 +112,9 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", a.Op, a.Name, err))
+			if a.Op != OpRemove {
+				cleanUp(ctx, e, stop, a.Name)
+			}
 		}
 	}
 	for _, l := range leftovers {
@@ -125,6 +129,18 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// cleanUp removes what a failed create left, so the next apply creates the
+// runner again instead of keeping a half-made one.
+func cleanUp(ctx context.Context, e runner.Env, stop map[string]runner.Runner, name string) {
+	if _, err := os.Stat(e.Dir(name)); err != nil {
+		return
+	}
+	e.Logf("==> Cleaning up %s after the failure", name)
+	if err := runner.Deregister(ctx, e, stop, name); err != nil {
+		e.Logf("Cleaning up %s failed too: %v; remove %s by hand", name, err, e.Dir(name))
+	}
 }
 
 func kindFor(e runner.Env, w *manifest.Wanted, goarch string) runner.Runner {
