@@ -82,7 +82,7 @@ It is the only way to create or remove runners: what the file doesn't list, `app
 | `prune.schedule`  | Install the hourly [prune](#disk-management) (cron on Linux, a LaunchAgent on macOS); `false` removes it. Without `prune:` the schedule is left as it is. |
 | `prune.dind_only` | The prune leaves the host's own Docker alone.                                                                                                             |
 
-An unknown key or an invalid entry fails with its line, before anything changes.
+An unknown key or an invalid entry fails with its line, before anything changes. A file that lists no runners is valid and removes every runner here; `apply` warns before the plan.
 
 `github-runner apply runners.yaml` then:
 

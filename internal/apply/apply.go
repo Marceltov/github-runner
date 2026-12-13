@@ -84,6 +84,9 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 		}
 	}
 
+	if len(wanted) == 0 && len(local) > 0 {
+		e.Logf("Warning: the file lists no runners: apply removes all %d runners here.", len(local))
+	}
 	if !printPlan(e, actions, leftovers, pruneChange) {
 		e.Logf("Nothing to change.")
 		return nil

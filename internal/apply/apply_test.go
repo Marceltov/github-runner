@@ -255,3 +255,19 @@ func TestApplyLeavesThePruneAloneWithoutAPruneKey(t *testing.T) {
 		t.Fatalf("%v\n%s", err, f.out)
 	}
 }
+
+func TestApplyWarnsWhenTheFileListsNoRunners(t *testing.T) {
+	f := newFake(t)
+	if err := f.apply(f.file(two), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.apply(f.file("prune: {schedule: false}\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "Warning: the file lists no runners: apply removes all 2 runners here") {
+		t.Fatalf("out:\n%s", f.out)
+	}
+	if err := f.apply(f.file(two), true); err != nil || strings.Contains(f.out.String(), "Warning") {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+}
