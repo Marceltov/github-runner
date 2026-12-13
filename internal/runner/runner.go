@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -97,45 +96,34 @@ func ScopeOf(env map[string]string) github.Scope {
 	return github.Scope{Repo: strings.TrimPrefix(env["REPO_URL"], "https://github.com/")}
 }
 
-// Deregister stops and removes runners/<name> if it exists, then removes the
-// registration from GitHub if it is still there. scope and token default to
-// the runner's own .env.
-func Deregister(ctx context.Context, e Env, kinds map[string]Runner, name string, scope *github.Scope, token string) error {
+// Deregister stops and removes runners/<name>, then removes the registration
+// from GitHub if it is still there, with the scope and PAT in the runner's .env.
+func Deregister(ctx context.Context, e Env, kinds map[string]Runner, name string) error {
 	dir := e.Dir(name)
-	if _, err := os.Stat(dir); err == nil {
-		env, err := config.ReadEnv(filepath.Join(dir, ".env"))
-		if err != nil {
-			return err
-		}
-		if scope == nil {
-			s := ScopeOf(env)
-			scope = &s
-		}
-		if token == "" {
-			token = env["ACCESS_TOKEN"]
-		}
-		kind, _ := KindOf(dir)
-		k, ok := kinds[kind]
-		if !ok {
-			return fmt.Errorf("%s: unknown runner kind %q", dir, kind)
-		}
-		e.Logf("==> Stopping %s (%s)", name, kind)
-		if err := k.Stop(ctx, name); err != nil {
-			return err
-		}
-		e.Logf("==> Removing %s", dir)
-		if err := os.RemoveAll(dir); err != nil {
-			return err
-		}
-	} else if scope == nil {
-		return fmt.Errorf("no runner %s here; pass --org or --repo to remove its registration from GitHub", name)
+	env, err := config.ReadEnv(filepath.Join(dir, ".env"))
+	if err != nil {
+		return fmt.Errorf("no runner %s here: %w", name, err)
 	}
-	return removeRemote(ctx, e, *scope, token, func(n string) bool { return n == name }, name)
+	scope, token := ScopeOf(env), env["ACCESS_TOKEN"]
+	kind, _ := KindOf(dir)
+	k, ok := kinds[kind]
+	if !ok {
+		return fmt.Errorf("%s: unknown runner kind %q", dir, kind)
+	}
+	e.Logf("==> Stopping %s (%s)", name, kind)
+	if err := k.Stop(ctx, name); err != nil {
+		return err
+	}
+	e.Logf("==> Removing %s", dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return removeRemote(ctx, e, scope, token, func(n string) bool { return n == name }, name)
 }
 
 func removeRemote(ctx context.Context, e Env, s github.Scope, token string, match func(string) bool, what string) error {
 	if token == "" {
-		return fmt.Errorf("no PAT to check GitHub for %s; pass --token or set one in config.env", what)
+		return fmt.Errorf("no PAT to check GitHub for %s", what)
 	}
 	gh := e.GitHub(token)
 	runners, err := gh.ListRunners(ctx, s)
@@ -157,30 +145,6 @@ func removeRemote(ctx context.Context, e Env, s github.Scope, token string, matc
 		e.Logf("No registration for %s on GitHub: already clean.", what)
 	}
 	return nil
-}
-
-// DeregisterPattern deregisters every local runner whose name matches, then,
-// with a scope, removes every matching registration left on GitHub.
-func DeregisterPattern(ctx context.Context, e Env, kinds map[string]Runner, pattern *regexp.Regexp, scope *github.Scope, token string) error {
-	names, err := Local(e)
-	if err != nil {
-		return err
-	}
-	handled := map[string]bool{}
-	for _, n := range names {
-		if pattern.MatchString(n) {
-			if err := Deregister(ctx, e, kinds, n, scope, token); err != nil {
-				return err
-			}
-			handled[n] = true
-		}
-	}
-	if scope == nil {
-		return nil
-	}
-	// Only registrations with no local runner: the ones above are done.
-	match := func(n string) bool { return pattern.MatchString(n) && !handled[n] }
-	return removeRemote(ctx, e, *scope, token, match, "/"+pattern.String()+"/")
 }
 
 // CommonEnv is the start of every runner's .env: its kind, PAT, scope, name,

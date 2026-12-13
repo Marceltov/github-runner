@@ -1,5 +1,5 @@
 # The shared network and registry mirror, written to <state>/compose.yaml by
-# `github-runner register docker`. Pinned so the project keeps its name
+# `github-runner apply`. Pinned so the project keeps its name
 # wherever the state directory is: Compose would otherwise name it after the
 # directory.
 name: github-runner

@@ -57,14 +57,14 @@ func TestWriteEnvMode0600(t *testing.T) {
 
 func TestPATErrors(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := PAT(dir, "", "GH_PAT"); err == nil || !strings.Contains(err.Error(), "config.env") {
+	if _, err := PAT(dir, "GH_PAT"); err == nil || !strings.Contains(err.Error(), "config.env") {
 		t.Fatalf("missing file: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "config.env"), []byte("OTHER=x\n"), 0o600)
-	if _, err := PAT(dir, "", "GH_PAT"); err == nil || !strings.Contains(err.Error(), "GH_PAT") {
+	if _, err := PAT(dir, "GH_PAT"); err == nil || !strings.Contains(err.Error(), "GH_PAT") {
 		t.Fatalf("missing var: %v", err)
 	}
-	if _, err := PAT(dir, "", "1BAD"); err == nil {
+	if _, err := PAT(dir, "1BAD"); err == nil {
 		t.Fatal("bad name accepted")
 	}
 }
@@ -72,10 +72,7 @@ func TestPATErrors(t *testing.T) {
 func TestPAT(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "config.env"), []byte("GH_PAT_X=secret\n"), 0o600)
-	if got, _ := PAT(dir, "", "GH_PAT_X"); got != "secret" {
+	if got, _ := PAT(dir, "GH_PAT_X"); got != "secret" {
 		t.Fatalf("got %q", got)
-	}
-	if got, _ := PAT(dir, "direct", "GH_PAT_X"); got != "direct" {
-		t.Fatalf("token should win, got %q", got)
 	}
 }

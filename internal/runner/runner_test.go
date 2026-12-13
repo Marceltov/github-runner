@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -78,7 +77,7 @@ func TestDeregisterUsesRunnerEnvAndDeletesLingering(t *testing.T) {
 	e := g.env(t)
 	dir := writeRunner(t, e, "h-a", "RUNNER_SCOPE=repo\nREPO_URL=https://github.com/o/r\nACCESS_TOKEN=secret\n")
 	k := &fakeKind{}
-	if err := Deregister(context.Background(), e, map[string]Runner{"docker": k}, "h-a", nil, ""); err != nil {
+	if err := Deregister(context.Background(), e, map[string]Runner{"docker": k}, "h-a"); err != nil {
 		t.Fatal(err)
 	}
 	if len(k.stopped) != 1 || k.stopped[0] != "h-a" {
@@ -95,31 +94,12 @@ func TestDeregisterUsesRunnerEnvAndDeletesLingering(t *testing.T) {
 	}
 }
 
-func TestDeregisterWithoutLocalDirNeedsScope(t *testing.T) {
+func TestDeregisterNeedsALocalRunner(t *testing.T) {
 	g := &fakeGitHub{}
 	e := g.env(t)
-	err := Deregister(context.Background(), e, nil, "nope", nil, "tok")
-	if err == nil || !strings.Contains(err.Error(), "--org or --repo") {
+	err := Deregister(context.Background(), e, nil, "nope")
+	if err == nil || !strings.Contains(err.Error(), "no runner nope here") {
 		t.Fatalf("%v", err)
-	}
-}
-
-func TestDeregisterPatternRemoteOnly(t *testing.T) {
-	g := &fakeGitHub{runners: []github.RemoteRunner{{ID: 1, Name: "h-x-01"}, {ID: 2, Name: "h-x-02"}, {ID: 3, Name: "h-y-01"}}}
-	e := g.env(t)
-	writeRunner(t, e, "h-x-01", "RUNNER_SCOPE=org\nORG_NAME=o\nACCESS_TOKEN=t\n")
-	k := &fakeKind{}
-	scope := github.Scope{Org: "o"}
-	err := DeregisterPattern(context.Background(), e, map[string]Runner{"docker": k}, regexp.MustCompile(`^h-x-`), &scope, "t")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(k.stopped) != 1 || k.stopped[0] != "h-x-01" {
-		t.Fatalf("stopped %v", k.stopped)
-	}
-	want := map[string]bool{"/orgs/o/actions/runners/1": true, "/orgs/o/actions/runners/2": true}
-	if len(g.deleted) != 2 || !want[g.deleted[0]] || !want[g.deleted[1]] {
-		t.Fatalf("deleted %v", g.deleted)
 	}
 }
 

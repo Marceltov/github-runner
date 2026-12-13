@@ -50,47 +50,6 @@ func (h *harness) run(args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-func TestRegisterFlagErrors(t *testing.T) {
-	cases := [][]string{
-		{"register", "docker", "--org", "o", "--repo", "a/b", "--name", "x", "--labels", "l"},
-		{"register", "docker", "--repo", "nope", "--name", "x", "--labels", "l"},
-		{"register", "docker", "--org", "o", "--name", "bad name", "--labels", "l"},
-		{"register", "docker", "--org", "o", "--name", "x", "--labels", "l", "--count", "0"},
-		{"register", "docker", "--repo", "a/b", "--name", "x", "--labels", "l", "--group", "g"},
-		{"register", "docker", "--org", "o", "--labels", "l"},
-		{"register", "vm", "--org", "o", "--name", "x", "--labels", "l"},
-		{"register"},
-	}
-	for _, c := range cases {
-		h := newHarness(t)
-		code, _, stderr := h.run(c...)
-		if code != 2 || stderr == "" {
-			t.Errorf("%v: code %d, stderr %q", c, code, stderr)
-		}
-		if len(h.rec.Calls) != 0 {
-			t.Errorf("%v ran commands", c)
-		}
-	}
-}
-
-func TestRegisterDockerEndToEnd(t *testing.T) {
-	h := newHarness(t)
-	h.remote = []github.RemoteRunner{{ID: 1, Name: "h-spanwire-01"}}
-	code, _, stderr := h.run("register", "docker", "--org", "Spanwire", "--name", "spanwire", "--labels", "docker", "--count", "2", "--ephemeral")
-	if code != 0 {
-		t.Fatalf("code %d: %s", code, stderr)
-	}
-	for _, n := range []string{"h-spanwire-02", "h-spanwire-03"} {
-		env, err := os.ReadFile(filepath.Join(h.state, "runners", n, ".env"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(env), "ACCESS_TOKEN=pat\n") || !strings.Contains(string(env), "EPHEMERAL=true\n") {
-			t.Fatalf("%s:\n%s", n, env)
-		}
-	}
-}
-
 func TestListShowsMissing(t *testing.T) {
 	h := newHarness(t)
 	h.remote = []github.RemoteRunner{{ID: 1, Name: "h-a", Status: "online"}}
@@ -107,45 +66,6 @@ func TestListShowsMissing(t *testing.T) {
 	if len(lines) != 3 || !strings.Contains(lines[1], "h-a") || !strings.Contains(lines[1], "online") ||
 		!strings.Contains(lines[2], "h-b") || !strings.Contains(lines[2], "missing") {
 		t.Fatalf("output:\n%s", out)
-	}
-}
-
-func TestDeregisterNameBeforeFlags(t *testing.T) {
-	h := newHarness(t)
-	code, out, stderr := h.run("deregister", "h-gone", "--org", "o")
-	if code != 0 || !strings.Contains(out, "already clean") {
-		t.Fatalf("code %d out %q err %q", code, out, stderr)
-	}
-}
-
-func TestRegisterMacOSFlagErrors(t *testing.T) {
-	defer func(g string) { goos = g }(goos)
-	cases := []struct {
-		os   string
-		args []string
-	}{
-		{"linux", []string{"register", "macos", "--org", "o", "--name", "x", "--labels", "xcode"}},
-		{"darwin", []string{"register", "macos", "--org", "o", "--name", "x", "--labels", "xcode", "--image", "i"}},
-		{"darwin", []string{"register", "macos", "--org", "o", "--name", "x", "--labels", "xcode", "--runner-version", "latest"}},
-		{"darwin", []string{"register", "docker", "--org", "o", "--name", "x", "--labels", "l", "--runner-version", "2.1.0"}},
-	}
-	for _, c := range cases {
-		goos = c.os
-		h := newHarness(t)
-		if code, _, stderr := h.run(c.args...); code != 2 {
-			t.Errorf("%s %v: code %d, stderr %q", c.os, c.args, code, stderr)
-		}
-	}
-}
-
-func TestRegisterMacOSWarnsAboutDefaultGroup(t *testing.T) {
-	defer func(g string) { goos = g }(goos)
-	goos = "darwin"
-	h := newHarness(t)
-	h.rec.Responses = map[string]system.Response{"xcrun": {Err: os.ErrNotExist}} // stop after the warning
-	_, out, _ := h.run("register", "macos", "--org", "o", "--name", "x", "--labels", "xcode")
-	if !strings.Contains(out, "runner group Default") {
-		t.Fatalf("no warning in %q", out)
 	}
 }
 
@@ -176,18 +96,48 @@ func TestHookCommandExitsZeroOnError(t *testing.T) {
 	}
 }
 
-func TestPruneAndScheduleCommands(t *testing.T) {
-	defer func(g string) { goos = g }(goos)
-	goos = "darwin"
+func TestPruneCommand(t *testing.T) {
 	h := newHarness(t)
-	h.env.Executable = "/usr/local/bin/github-runner"
 	if code, _, stderr := h.run("prune", "--dind-only", "--max-age", "12h"); code != 0 {
 		t.Fatalf("prune: %d %s", code, stderr)
 	}
-	if code, _, stderr := h.run("schedule"); code != 0 {
-		t.Fatalf("schedule: %d %s", code, stderr)
+}
+
+func TestApplyFlags(t *testing.T) {
+	h := newHarness(t)
+	file := filepath.Join(t.TempDir(), "runners.yaml")
+	os.WriteFile(file, []byte("runners:\n  - {name: a, kind: docker, org: o, labels: [docker]}\n"), 0o644)
+	for _, flag := range []string{"--check", "--dry-run"} {
+		code, out, stderr := h.run("apply", file, flag)
+		if code != 0 || !strings.Contains(out, "+ create h-a-01") || !strings.Contains(out, "Check only") {
+			t.Fatalf("%s: code %d out %q err %q", flag, code, out, stderr)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(h.env.Home, "Library", "LaunchAgents", "com.github-runner.prune-dind.plist")); err != nil {
+	if _, err := os.Stat(filepath.Join(h.state, "runners")); !os.IsNotExist(err) {
+		t.Fatal("--check created runners")
+	}
+	if code, out, stderr := h.run("apply", "--check", file); code != 0 || !strings.Contains(out, "Check only") {
+		t.Fatalf("flag first: code %d %q", code, stderr)
+	}
+	if code, _, _ := h.run("apply"); code != 2 {
+		t.Fatalf("no file: code %d", code)
+	}
+	if code, _, stderr := h.run("apply", filepath.Join(t.TempDir(), "missing.yaml")); code != 2 || !strings.Contains(stderr, "missing.yaml") {
+		t.Fatalf("missing file: code %d %q", code, stderr)
+	}
+	if code, out, stderr := h.run("apply", file); code != 0 || !strings.Contains(out, "+ create h-a-01") {
+		t.Fatalf("apply: code %d %q", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(h.state, "runners", "h-a-01", ".env")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemovedCommandsAreUnknown(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []string{"register", "deregister", "schedule"} {
+		if code, _, stderr := h.run(c); code != 2 || !strings.Contains(stderr, "unknown command") {
+			t.Errorf("%s: code %d %q", c, code, stderr)
+		}
 	}
 }

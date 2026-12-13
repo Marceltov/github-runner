@@ -69,21 +69,18 @@ func WriteEnv(path string, keys []string, values map[string]string) error {
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// PAT returns token if set, else the variable patName from <state>/config.env.
-func PAT(stateDir, token, patName string) (string, error) {
-	if token != "" {
-		return token, nil
-	}
+// PAT returns the variable patName from <state>/config.env.
+func PAT(stateDir, patName string) (string, error) {
 	if !envName.MatchString(patName) {
-		return "", fmt.Errorf("--pat-name %q is not a valid variable name", patName)
+		return "", fmt.Errorf("pat %q is not a valid variable name", patName)
 	}
 	path := filepath.Join(stateDir, "config.env")
 	env, err := ReadEnv(path)
 	if err != nil {
-		return "", fmt.Errorf("no PAT: cannot read %s (%v); put %s=<PAT> there or pass --token", path, err, patName)
+		return "", fmt.Errorf("no PAT: cannot read %s (%v); put %s=<PAT> there", path, err, patName)
 	}
 	if env[patName] == "" {
-		return "", fmt.Errorf("no PAT: %s has no %s; add it or pass --token", path, patName)
+		return "", fmt.Errorf("no PAT: %s has no %s; add it", path, patName)
 	}
 	return env[patName], nil
 }
