@@ -39,6 +39,8 @@ const usage = `usage: github-runner <command> [flags]
   deregister --pattern R  the same for every runner whose name matches R
   list                    local runners and what GitHub says about them
   run <name>              keep a macos runner registered and running (launchd runs this)
+  hook job-started|job-completed <name>
+                          a macos runner's fresh simulator per job (the runner runs this)
   version
 
 Run "github-runner <command> -h" for a command's flags.
@@ -85,6 +87,12 @@ func run(ctx context.Context, args []string, e runner.Env, stdout, stderr io.Wri
 		err = cmdList(ctx, args[1:], e)
 	case "run":
 		err = cmdRun(ctx, args[1:], e)
+	case "hook":
+		// A hook never fails the job: report and exit 0.
+		if err := cmdHook(ctx, args[1:], e); err != nil {
+			fmt.Fprintln(stderr, "github-runner hook: "+err.Error())
+		}
+		return 0
 	case "version":
 		fmt.Fprintln(stdout, "github-runner "+version)
 	case "-h", "--help", "help":
@@ -356,4 +364,24 @@ func cmdRun(ctx context.Context, args []string, e runner.Env) error {
 	}
 	l := &macos.Loop{Env: e, Name: name, Sleep: macos.Sleep}
 	return l.Run(ctx)
+}
+
+func cmdHook(ctx context.Context, args []string, e runner.Env) error {
+	if len(args) == 0 {
+		return usagef("hook needs job-started or job-completed")
+	}
+	event := args[0]
+	fs, finish := newFlags("hook "+event, &e)
+	name, err := nameAndFlags(fs, args[1:])
+	if err != nil {
+		return err
+	}
+	finish()
+	switch event {
+	case "job-started":
+		return macos.JobStarted(ctx, e, name)
+	case "job-completed":
+		return macos.JobCompleted(ctx, e, name)
+	}
+	return usagef("unknown hook %q: job-started or job-completed", event)
 }

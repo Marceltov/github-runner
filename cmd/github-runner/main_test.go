@@ -161,3 +161,17 @@ func TestRunNeedsAMacOSRunner(t *testing.T) {
 		t.Fatalf("docker runner: code %d %q", code, stderr)
 	}
 }
+
+func TestHookCommandExitsZeroOnError(t *testing.T) {
+	h := newHarness(t)
+	h.rec.Responses = map[string]system.Response{"xcrun": {Err: os.ErrNotExist}}
+	dir := filepath.Join(h.state, "runners", "h-x")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("RUNNER_KIND=macos\n"), 0o600)
+	for _, event := range []string{"job-started", "job-completed", "bogus"} {
+		code, _, stderr := h.run("hook", event, "h-x")
+		if code != 0 || !strings.Contains(stderr, "hook") {
+			t.Errorf("%s: code %d stderr %q", event, code, stderr)
+		}
+	}
+}
