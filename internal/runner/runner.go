@@ -47,6 +47,7 @@ type Env struct {
 	Home       string
 	Executable string // this program, as other programs should call it
 	UID        int
+	Hostname   string // prefix of every runner name
 }
 
 // Dir is runners/<name> in the state directory.
@@ -87,8 +88,8 @@ func Local(e Env) ([]string, error) {
 	return names, nil
 }
 
-// scopeOf reads a runner's scope and PAT from its .env.
-func scopeOf(env map[string]string) github.Scope {
+// ScopeOf reads a runner's scope and PAT from its .env.
+func ScopeOf(env map[string]string) github.Scope {
 	if env["RUNNER_SCOPE"] == "org" {
 		return github.Scope{Org: env["ORG_NAME"]}
 	}
@@ -106,7 +107,7 @@ func Deregister(ctx context.Context, e Env, kinds map[string]Runner, name string
 			return err
 		}
 		if scope == nil {
-			s := scopeOf(env)
+			s := ScopeOf(env)
 			scope = &s
 		}
 		if token == "" {

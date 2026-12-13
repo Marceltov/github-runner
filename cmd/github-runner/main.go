@@ -4,17 +4,298 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/Marceltov/github-runner/internal/config"
+	"github.com/Marceltov/github-runner/internal/github"
+	"github.com/Marceltov/github-runner/internal/naming"
+	"github.com/Marceltov/github-runner/internal/runner"
+	"github.com/Marceltov/github-runner/internal/runner/docker"
+	"github.com/Marceltov/github-runner/internal/system"
 )
 
 var version = "dev"
 
+const usage = `usage: github-runner <command> [flags]
+
+  register docker|macos   register runners on this machine
+  deregister <name>       stop a runner and remove its registration
+  deregister --pattern R  the same for every runner whose name matches R
+  list                    local runners and what GitHub says about them
+  version
+
+Run "github-runner <command> -h" for a command's flags.
+`
+
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Println("github-runner " + version)
-		return
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	home, _ := os.UserHomeDir()
+	host, _ := os.Hostname()
+	exe, _ := os.Executable()
+	e := runner.Env{
+		Exec:       system.Real(),
+		GitHub:     github.New,
+		Home:       home,
+		Hostname:   strings.Split(host, ".")[0],
+		Executable: exe,
+		UID:        os.Getuid(),
 	}
-	fmt.Fprintln(os.Stderr, "usage: github-runner version")
-	os.Exit(2)
+	os.Exit(run(ctx, os.Args[1:], e, os.Stdout, os.Stderr))
+}
+
+// errUsage marks errors in how the command was called (exit 2).
+type errUsage struct{ msg string }
+
+func (e errUsage) Error() string { return e.msg }
+
+func usagef(format string, args ...any) error { return errUsage{fmt.Sprintf(format, args...)} }
+
+// run is main without the process: it returns the exit code.
+func run(ctx context.Context, args []string, e runner.Env, stdout, stderr io.Writer) int {
+	e.Out = stdout
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	var err error
+	switch args[0] {
+	case "register":
+		err = cmdRegister(ctx, args[1:], e)
+	case "deregister":
+		err = cmdDeregister(ctx, args[1:], e)
+	case "list":
+		err = cmdList(ctx, args[1:], e)
+	case "version":
+		fmt.Fprintln(stdout, "github-runner "+version)
+	case "-h", "--help", "help":
+		fmt.Fprint(stdout, usage)
+	default:
+		err = usagef("unknown command %q\n\n%s", args[0], usage)
+	}
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	fmt.Fprintln(stderr, "github-runner: "+err.Error())
+	var u errUsage
+	if errors.As(err, &u) {
+		return 2
+	}
+	return 1
+}
+
+// newFlags makes a FlagSet with --state-dir; finish sets e.State after Parse.
+func newFlags(name string, e *runner.Env) (*flag.FlagSet, func()) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	stateDir := fs.String("state-dir", "", "state directory (default: $GITHUB_RUNNER_STATE_DIR, else per OS)")
+	return fs, func() { e.State = config.StateDir(*stateDir, runtime.GOOS, e.Home, os.Getenv) }
+}
+
+func parse(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(os.Stdout)
+			fs.PrintDefaults()
+			return err
+		}
+		return usagef("%s: %v", fs.Name(), err)
+	}
+	return nil
+}
+
+// scopeFlags adds --org and --repo and returns a getter for the Scope.
+func scopeFlags(fs *flag.FlagSet) func(required bool) (*github.Scope, error) {
+	org := fs.String("org", "", "organization to register in")
+	repo := fs.String("repo", "", "repository (owner/name) to register in")
+	return func(required bool) (*github.Scope, error) {
+		switch {
+		case *org != "" && *repo != "":
+			return nil, usagef("pass --org or --repo, not both")
+		case *org != "":
+			return &github.Scope{Org: *org}, nil
+		case *repo != "":
+			if !regexp.MustCompile(`^[\w.-]+/[\w.-]+$`).MatchString(*repo) {
+				return nil, usagef("--repo must be owner/name, got %q", *repo)
+			}
+			return &github.Scope{Repo: *repo}, nil
+		case required:
+			return nil, usagef("pass --org or --repo")
+		}
+		return nil, nil
+	}
+}
+
+// kinds returns every runner kind, for deregister and list.
+func kinds(e runner.Env) map[string]runner.Runner {
+	return map[string]runner.Runner{
+		"docker": docker.New(e, docker.DefaultImage),
+	}
+}
+
+var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+func cmdRegister(ctx context.Context, args []string, e runner.Env) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return usagef("register needs a kind: docker or macos")
+	}
+	kindName := args[0]
+	fs, finish := newFlags("register "+kindName, &e)
+	scope := scopeFlags(fs)
+	name := fs.String("name", "", "runner name, prefixed with this machine's hostname; with --count a prefix")
+	labels := fs.String("labels", "", "comma-separated labels")
+	count := fs.Int("count", 0, "register N runners, numbered after the highest existing <hostname>-<name>-NN")
+	group := fs.String("group", "Default", "runner group (--org only)")
+	ephemeral := fs.Bool("ephemeral", false, "one job per registration")
+	token := fs.String("token", "", "PAT to use instead of config.env")
+	patName := fs.String("pat-name", "GH_PAT", "config.env variable holding the PAT")
+	image := fs.String("image", docker.DefaultImage, "runner image (docker)")
+	if err := parse(fs, args[1:]); err != nil {
+		return err
+	}
+	finish()
+	s, err := scope(true)
+	if err != nil {
+		return err
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	switch {
+	case *name == "":
+		return usagef("pass --name")
+	case !validName.MatchString(*name):
+		return usagef("--name may contain only letters, digits, - and _")
+	case set["count"] && *count < 1:
+		return usagef("--count must be a positive number")
+	case set["group"] && !s.IsOrg():
+		return usagef("--group needs --org: repositories have no runner groups")
+	case *labels == "":
+		return usagef("pass --labels")
+	}
+
+	var k runner.Runner
+	switch kindName {
+	case "docker":
+		k = docker.New(e, *image)
+	default:
+		return usagef("unknown runner kind %q: docker or macos", kindName)
+	}
+	if set["image"] && kindName != "docker" {
+		return usagef("--image is only for docker runners")
+	}
+
+	if err := k.Preflight(ctx); err != nil {
+		return err
+	}
+	pat, err := config.PAT(e.State, *token, *patName)
+	if err != nil {
+		return err
+	}
+	e.Logf("==> Checking the PAT against the %s", s)
+	existing, err := e.GitHub(pat).ListRunners(ctx, *s)
+	if err != nil {
+		return err
+	}
+	var taken []string
+	for _, r := range existing {
+		taken = append(taken, r.Name)
+	}
+	for _, n := range naming.Names(e.Hostname, *name, *count, taken) {
+		spec := runner.Spec{Scope: *s, Name: n, Labels: *labels, Group: *group, Ephemeral: *ephemeral, Token: pat}
+		if err := k.Register(ctx, spec); err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		e.Logf("Remove it later with: github-runner deregister %s", n)
+	}
+	return nil
+}
+
+func cmdDeregister(ctx context.Context, args []string, e runner.Env) error {
+	var name string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		name, args = args[0], args[1:]
+	}
+	fs, finish := newFlags("deregister", &e)
+	scope := scopeFlags(fs)
+	pattern := fs.String("pattern", "", "regular expression: every runner whose name matches")
+	token := fs.String("token", "", "PAT to use instead of the runner's own or config.env's")
+	patName := fs.String("pat-name", "GH_PAT", "config.env variable holding the PAT")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	finish()
+	if name == "" && fs.NArg() > 0 {
+		name = fs.Arg(0)
+	}
+	if (name == "") == (*pattern == "") {
+		return usagef("deregister needs a runner name or --pattern, not both")
+	}
+	s, err := scope(false)
+	if err != nil {
+		return err
+	}
+	pat := *token
+	if pat == "" && s != nil {
+		pat, _ = config.PAT(e.State, "", *patName) // a runner's own PAT may still do
+	}
+	if name != "" {
+		return runner.Deregister(ctx, e, kinds(e), name, s, pat)
+	}
+	re, err := regexp.Compile(*pattern)
+	if err != nil {
+		return usagef("--pattern: %v", err)
+	}
+	return runner.DeregisterPattern(ctx, e, kinds(e), re, s, pat)
+}
+
+func cmdList(ctx context.Context, args []string, e runner.Env) error {
+	fs, finish := newFlags("list", &e)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	finish()
+	names, err := runner.Local(e)
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(e.Out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tKIND\tGITHUB")
+	remote := map[string]map[string]string{} // scope → name → status
+	for _, n := range names {
+		kind, _ := runner.KindOf(e.Dir(n))
+		env, _ := config.ReadEnv(filepath.Join(e.Dir(n), ".env"))
+		s := runner.ScopeOf(env)
+		statuses, ok := remote[s.String()]
+		if !ok {
+			statuses = map[string]string{}
+			if rs, err := e.GitHub(env["ACCESS_TOKEN"]).ListRunners(ctx, s); err == nil {
+				for _, r := range rs {
+					statuses[r.Name] = r.Status
+				}
+			} else {
+				statuses = nil
+			}
+			remote[s.String()] = statuses
+		}
+		status := "missing"
+		if statuses == nil {
+			status = "unknown (GitHub API failed)"
+		} else if st, ok := statuses[n]; ok {
+			status = st
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", n, kind, status)
+	}
+	return w.Flush()
 }
