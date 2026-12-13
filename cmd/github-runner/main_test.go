@@ -148,3 +148,16 @@ func TestRegisterMacOSWarnsAboutDefaultGroup(t *testing.T) {
 		t.Fatalf("no warning in %q", out)
 	}
 }
+
+func TestRunNeedsAMacOSRunner(t *testing.T) {
+	h := newHarness(t)
+	if code, _, _ := h.run("run"); code != 2 {
+		t.Fatalf("no name: code %d", code)
+	}
+	dir := filepath.Join(h.state, "runners", "h-d")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("RUNNER_KIND=docker\n"), 0o600)
+	if code, _, stderr := h.run("run", "h-d"); code != 1 || !strings.Contains(stderr, "not a macos runner") {
+		t.Fatalf("docker runner: code %d %q", code, stderr)
+	}
+}

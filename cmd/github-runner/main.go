@@ -38,6 +38,7 @@ const usage = `usage: github-runner <command> [flags]
   deregister <name>       stop a runner and remove its registration
   deregister --pattern R  the same for every runner whose name matches R
   list                    local runners and what GitHub says about them
+  run <name>              keep a macos runner registered and running (launchd runs this)
   version
 
 Run "github-runner <command> -h" for a command's flags.
@@ -82,6 +83,8 @@ func run(ctx context.Context, args []string, e runner.Env, stdout, stderr io.Wri
 		err = cmdDeregister(ctx, args[1:], e)
 	case "list":
 		err = cmdList(ctx, args[1:], e)
+	case "run":
+		err = cmdRun(ctx, args[1:], e)
 	case "version":
 		fmt.Fprintln(stdout, "github-runner "+version)
 	case "-h", "--help", "help":
@@ -318,4 +321,39 @@ func cmdList(ctx context.Context, args []string, e runner.Env) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\n", n, kind, status)
 	}
 	return w.Flush()
+}
+
+// nameAndFlags parses a command that takes one runner name, before or after
+// its flags.
+func nameAndFlags(fs *flag.FlagSet, args []string) (string, error) {
+	var name string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		name, args = args[0], args[1:]
+	}
+	if err := parse(fs, args); err != nil {
+		return "", err
+	}
+	if name == "" && fs.NArg() > 0 {
+		name = fs.Arg(0)
+	}
+	if name == "" {
+		return "", usagef("%s needs a runner name", fs.Name())
+	}
+	return name, nil
+}
+
+func cmdRun(ctx context.Context, args []string, e runner.Env) error {
+	fs, finish := newFlags("run", &e)
+	name, err := nameAndFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	finish()
+	if kind, err := runner.KindOf(e.Dir(name)); err != nil {
+		return err
+	} else if kind != "macos" {
+		return fmt.Errorf("%s is not a macos runner (it is %s); Docker keeps Docker runners running", name, kind)
+	}
+	l := &macos.Loop{Env: e, Name: name, Sleep: macos.Sleep}
+	return l.Run(ctx)
 }
