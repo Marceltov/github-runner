@@ -61,7 +61,7 @@ func main() {
 		Exec:       system.Real(),
 		GitHub:     github.New,
 		Home:       home,
-		Hostname:   strings.Split(host, ".")[0],
+		Hostname:   naming.HostSlug(host),
 		Executable: exe,
 		UID:        os.Getuid(),
 	}

@@ -25,3 +25,18 @@ func TestNamesSingle(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// The same slug register.sh made, so --count numbers on after runners it registered.
+func TestHostSlug(t *testing.T) {
+	cases := map[string]string{
+		"CQLM-197.fritz.box": "cqlm-197",
+		"github-runner":      "github-runner",
+		"My_Host..x":         "my-host",
+		"--a__b--":           "a-b",
+	}
+	for in, want := range cases {
+		if got := HostSlug(in); got != want {
+			t.Errorf("HostSlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

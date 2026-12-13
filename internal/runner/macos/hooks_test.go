@@ -68,7 +68,7 @@ func TestJobStartedRecreates(t *testing.T) {
 	want := []string{
 		"xcrun simctl list -j",
 		"xcrun simctl shutdown AAAA", "xcrun simctl delete AAAA",
-		"xcrun simctl shutdown CCCC", "xcrun simctl delete CCCC",
+		"xcrun simctl delete CCCC", // already shut down
 		"xcrun simctl create h-xcode-01 com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-2",
 	}
 	if got := rec.Commands(); !reflect.DeepEqual(got, want) {
@@ -81,7 +81,7 @@ func TestJobCompletedDeletes(t *testing.T) {
 	if err := JobCompleted(context.Background(), hookEnv(t, rec), "h-xcode-01"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"xcrun simctl list -j", "xcrun simctl shutdown AAAA", "xcrun simctl delete AAAA", "xcrun simctl shutdown CCCC", "xcrun simctl delete CCCC"}
+	want := []string{"xcrun simctl list -j", "xcrun simctl shutdown AAAA", "xcrun simctl delete AAAA", "xcrun simctl delete CCCC"}
 	if got := rec.Commands(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q", got)
 	}

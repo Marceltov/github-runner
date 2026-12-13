@@ -73,7 +73,12 @@ func (l *Loop) Run(ctx context.Context) error {
 		}
 
 		l.logf("Starting %s", l.Name)
-		p, err := l.Env.Exec.Start(ctx, system.Cmd{Name: filepath.Join(runnerDir, "run.sh"), Dir: runnerDir})
+		// Without RUNNER_MANUALLY_TRAP_SIG, run.sh doesn't pass SIGTERM on: bash
+		// dies and the runner is left behind, still registered.
+		p, err := l.Env.Exec.Start(ctx, system.Cmd{
+			Name: filepath.Join(runnerDir, "run.sh"), Dir: runnerDir,
+			Env: []string{"RUNNER_MANUALLY_TRAP_SIG=1"},
+		})
 		if err != nil {
 			return err
 		}

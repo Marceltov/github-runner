@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // Names returns the names to register. count 0 means one runner named
@@ -32,4 +33,13 @@ func Names(host, name string, count int, existing []string) []string {
 		out = append(out, fmt.Sprintf("%s-%0*d", prefix, width, i))
 	}
 	return out
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// HostSlug is the short hostname, lowercased, with every run of characters
+// outside a-z and 0-9 turned into one "-", as register.sh made it.
+func HostSlug(hostname string) string {
+	short, _, _ := strings.Cut(hostname, ".")
+	return strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(short), "-"), "-")
 }

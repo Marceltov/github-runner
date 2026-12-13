@@ -186,3 +186,22 @@ func TestLoopForwardsTerm(t *testing.T) {
 		t.Fatalf("signals %v", f.rec.Signals)
 	}
 }
+
+// run.sh passes SIGTERM on to the runner only with RUNNER_MANUALLY_TRAP_SIG
+// set; without it bash dies and leaves the runner behind, still registered.
+func TestLoopAsksRunShToForwardSignals(t *testing.T) {
+	f := newLoop(t, false)
+	f.loop.Run(context.Background())
+	runSh := filepath.Join(f.dir, "runner", "run.sh")
+	for _, c := range f.rec.Calls {
+		if c.Name == runSh {
+			for _, kv := range c.Env {
+				if kv == "RUNNER_MANUALLY_TRAP_SIG=1" {
+					return
+				}
+			}
+			t.Fatalf("run.sh env %q", c.Env)
+		}
+	}
+	t.Fatal("run.sh not started")
+}

@@ -118,17 +118,21 @@ func deleteNamed(ctx context.Context, e runner.Env, name string) ([]byte, error)
 	if err := json.Unmarshal(out, &l); err != nil {
 		return nil, fmt.Errorf("reading `xcrun simctl list -j`: %w", err)
 	}
+	running := map[string]bool{}
 	var udids []string
 	for _, devs := range l.Devices {
 		for _, d := range devs {
 			if d.Name == name {
 				udids = append(udids, d.UDID)
+				running[d.UDID] = d.State != "Shutdown"
 			}
 		}
 	}
 	sort.Strings(udids)
 	for _, u := range udids {
-		_ = e.Exec.Run(ctx, simctl("shutdown", u)) // fails when already shut down
+		if running[u] {
+			_ = e.Exec.Run(ctx, simctl("shutdown", u)) // it may have stopped meanwhile
+		}
 		if err := e.Exec.Run(ctx, simctl("delete", u)); err != nil {
 			return nil, fmt.Errorf("deleting simulator %s: %w", u, err)
 		}
