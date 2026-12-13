@@ -79,7 +79,7 @@ func newFixture(t *testing.T) *fixture {
 	}))
 	t.Cleanup(srv.Close)
 	f.e = runner.Env{
-		State: t.TempDir(), Exec: f.rec, Out: io.Discard, Home: t.TempDir(), UID: 501,
+		State: filepath.Join(t.TempDir(), "Application Support"), Exec: f.rec, Out: io.Discard, Home: t.TempDir(), UID: 501,
 		Executable: "/opt/homebrew/Cellar/github-runner/0.1.0/bin/github-runner",
 		GitHub: func(token string) *github.Client {
 			c := github.New(token)
@@ -177,9 +177,11 @@ func TestRegisterWritesFilesAndPlist(t *testing.T) {
 		t.Fatalf(".env:\n%s", env)
 	}
 	jobEnv, _ := os.ReadFile(filepath.Join(dir, "runner", ".env"))
+	// The state directory has a space; actions/runner can't run a hook from there.
+	hooks := filepath.Join(f.e.Home, ".local", "share", "github-runner", "hooks", "h-xcode-01")
 	for _, line := range []string{
-		"ACTIONS_RUNNER_HOOK_JOB_STARTED=" + dir + "/hooks/job-started.sh\n",
-		"ACTIONS_RUNNER_HOOK_JOB_COMPLETED=" + dir + "/hooks/job-completed.sh\n",
+		"ACTIONS_RUNNER_HOOK_JOB_STARTED=" + hooks + "/job-started.sh\n",
+		"ACTIONS_RUNNER_HOOK_JOB_COMPLETED=" + hooks + "/job-completed.sh\n",
 		"DERIVED_DATA_PATH=" + dir + "/DerivedData\n",
 		"SIMULATOR_NAME=h-xcode-01\n",
 	} {
@@ -187,7 +189,7 @@ func TestRegisterWritesFilesAndPlist(t *testing.T) {
 			t.Fatalf("runner/.env lacks %q:\n%s", line, jobEnv)
 		}
 	}
-	hook, _ := os.ReadFile(filepath.Join(dir, "hooks", "job-started.sh"))
+	hook, _ := os.ReadFile(filepath.Join(hooks, "job-started.sh"))
 	if !strings.Contains(string(hook), "'/opt/homebrew/bin/github-runner' hook job-started --state-dir '"+f.e.State+"' 'h-xcode-01'") {
 		t.Fatalf("hook:\n%s", hook)
 	}
@@ -230,5 +232,30 @@ func TestStopBootsOut(t *testing.T) {
 	}
 	if _, err := os.Stat(plistPath); !os.IsNotExist(err) {
 		t.Fatal("plist still there")
+	}
+}
+
+func TestStopRemovesHooks(t *testing.T) {
+	f := newFixture(t)
+	hooks := filepath.Join(f.e.Home, ".local", "share", "github-runner", "hooks", "h-a")
+	os.MkdirAll(hooks, 0o755)
+	os.WriteFile(filepath.Join(hooks, "job-started.sh"), []byte("x"), 0o755)
+	if err := f.k.Stop(context.Background(), "h-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(hooks); !os.IsNotExist(err) {
+		t.Fatal("hooks still there")
+	}
+}
+
+func TestRegisterRefusesHooksPathWithWhitespace(t *testing.T) {
+	f := newFixture(t)
+	f.k.e.Home = filepath.Join(t.TempDir(), "my home")
+	err := f.k.Register(context.Background(), spec)
+	if err == nil || !strings.Contains(err.Error(), "whitespace") {
+		t.Fatalf("err = %v", err)
+	}
+	if f.apiHits != 0 {
+		t.Fatal("asked GitHub before refusing")
 	}
 }
