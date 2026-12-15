@@ -209,8 +209,14 @@ Images and build cache are deliberately **not** touched (no `system prune`), so
 builds stay warm across jobs; disk is handled separately by the hourly prune
 (see [Disk management](#disk-management)).
 
+Before that, the hook runs `dpkg --configure -a` in the runner's own container, which also keeps its filesystem between
+jobs. A job cancelled while a step installs packages (`npx playwright install --with-deps` when a newer push cancels the
+run) leaves dpkg half-configured, and every later `apt` on that runner fails with "dpkg was interrupted, you must
+manually run 'dpkg --configure -a'". When apt finished, the command does nothing.
+
 `apply` writes the hook into each Docker runner's `runners/<name>/` directory and the
-compose template mounts it read-only, so it needs no setup. You can confirm it
+compose template mounts it read-only, so it needs no setup. It is written when the runner is created: a runner made by
+an older version keeps its hook until it is recreated (`deregister`, then `apply`). You can confirm it
 is running from a job's own log on GitHub:
 
 ```

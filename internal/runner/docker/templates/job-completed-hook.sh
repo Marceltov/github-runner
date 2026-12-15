@@ -20,7 +20,25 @@
 # Deliberately does NOT touch images or build cache (no `system prune`)
 # — only running/stopped containers and unused networks are cleared, so
 # builds stay warm across jobs.
+#
+# It also finishes what an interrupted apt left behind in the runner's own
+# container, which keeps its filesystem between jobs too. A job cancelled
+# while a step installs packages (e.g. `npx playwright install --with-deps`,
+# when a newer push cancels the run) leaves dpkg half-configured, and every
+# later apt on this runner fails with "dpkg was interrupted, you must
+# manually run 'dpkg --configure -a'".
 set -uo pipefail # not -e: best-effort cleanup must never fail the runner
+
+repair_dpkg() {
+  command -v dpkg >/dev/null 2>&1 || return 0
+  local sudo=()
+  [[ "$(id -u)" == 0 ]] || sudo=(sudo -n)
+  # Does nothing when apt finished; otherwise configures what it left, journal included.
+  "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a ||
+    echo "==> job-completed-hook: dpkg --configure -a failed"
+}
+
+repair_dpkg
 
 echo "==> job-completed-hook: clearing dind (DOCKER_HOST=${DOCKER_HOST:-unset}) before next job"
 
