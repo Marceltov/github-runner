@@ -214,6 +214,8 @@ jobs. A job cancelled while a step installs packages (`npx playwright install --
 run) leaves dpkg half-configured, and every later `apt` on that runner fails with "dpkg was interrupted, you must
 manually run 'dpkg --configure -a'". When apt finished, the command does nothing.
 
+It also empties the runner container's `/tmp`, which survives between jobs as well, except the runner's own .NET diagnostic sockets. A killed job leaves its lock files there with its process ID, and in the restarted container that ID can belong to another process: Vitest then refuses to run on every later job of that runner ("The coverage report directory ... is already in use by another Vitest process").
+
 `apply` writes the hook into each Docker runner's `runners/<name>/` directory and the
 compose template mounts it read-only, so it needs no setup. It is written when the runner is created: a runner made by
 an older version keeps its hook until it is recreated (`deregister`, then `apply`). You can confirm it
