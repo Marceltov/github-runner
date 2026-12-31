@@ -6,8 +6,8 @@
 # uses, so the next job never inherits one left behind by this one.
 #
 # Why this exists: dind is shared across every job scheduled onto this
-# runner slot — it is not recreated between jobs, even with --ephemeral
-# (see DEPLOYMENT.md "Ephemeral vs persistent runners"). A job that fails
+# runner slot — it is not recreated between jobs
+# (see DEPLOYMENT.md "One job per registration"). A job that fails
 # before its own `docker compose down`, or whose down step itself fails
 # silently (observed live: Compose reporting a container "Removed" when
 # `docker stop` had actually errored and left it running), leaves

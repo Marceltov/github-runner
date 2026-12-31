@@ -5,13 +5,12 @@
 # Every runner is named <hostname>-<name>-NN, 01 up to count.
 runners:
   # Three Docker runners for the organization, each with its own
-  # Docker-in-Docker, one job per registration.
+  # Docker-in-Docker. A Docker runner always takes one job per registration.
   - name: spanwire
     kind: docker
     org: Spanwire
     labels: [docker]
     count: 3
-    ephemeral: true
 
   # Two native macOS runners for Xcode jobs (macOS only). Keep them in a
   # runner group limited to the repositories that need them: jobs run on the
