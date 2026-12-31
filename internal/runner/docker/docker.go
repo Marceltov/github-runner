@@ -1,6 +1,7 @@
 // Package docker is the Docker runner kind: a runner container from the
 // myoung34/github-runner image next to its own Docker-in-Docker sidecar,
-// started with Docker Compose. Docker keeps both running.
+// started with Docker Compose. Docker keeps the sidecar running, a service on
+// the host (Loop) the runner.
 package docker
 
 import (
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Marceltov/github-runner/internal/config"
 	"github.com/Marceltov/github-runner/internal/runner"
+	"github.com/Marceltov/github-runner/internal/service"
 	"github.com/Marceltov/github-runner/internal/system"
 )
 
@@ -29,17 +31,31 @@ var (
 
 type kind struct {
 	e     runner.Env
+	goos  string
 	image string
 }
 
 // New returns the Docker runner kind.
-func New(e runner.Env, image string) runner.Runner { return &kind{e: e, image: image} }
+func New(e runner.Env, goos, image string) runner.Runner {
+	return &kind{e: e, goos: goos, image: image}
+}
 
 func (k *kind) Kind() string { return "docker" }
 
-func (k *kind) Preflight(context.Context) error { return nil }
+// Preflight checks for systemd, which keeps the runners running on Linux.
+func (k *kind) Preflight(ctx context.Context) error {
+	if k.goos == "darwin" {
+		return nil
+	}
+	if _, err := k.e.Exec.Output(ctx, system.Cmd{Name: "systemctl", Args: []string{"show", "--property=Version"}}); err != nil {
+		return fmt.Errorf("systemctl failed (%w): Docker runners on Linux need systemd, which starts them for every job", err)
+	}
+	return nil
+}
 
-func (k *kind) compose(dir string, args ...string) system.Cmd {
+func container(name string) string { return "github-runner-" + name }
+
+func compose(dir string, args ...string) system.Cmd {
 	base := []string{"compose", "-f", filepath.Join(dir, "docker-compose.yaml"), "--env-file", filepath.Join(dir, ".env")}
 	return system.Cmd{Name: "docker", Args: append(base, args...)}
 }
@@ -59,9 +75,13 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) error {
 	if err := os.WriteFile(filepath.Join(dir, "job-completed-hook.sh"), jobCompletedHook, 0o755); err != nil {
 		return err
 	}
+	// Compose needs the file to mount it; Loop fills it for every job.
+	if err := os.WriteFile(filepath.Join(dir, "jitconfig"), nil, 0o600); err != nil {
+		return err
+	}
 	keys, values := runner.CommonEnv("docker", s)
-	values["RUNNER_IMAGE"], values["EPHEMERAL"] = k.image, s.EphemeralValue()
-	err := config.WriteEnv(filepath.Join(dir, ".env"), append(keys, "RUNNER_IMAGE", "EPHEMERAL"), values)
+	values["RUNNER_IMAGE"] = k.image
+	err := config.WriteEnv(filepath.Join(dir, ".env"), append(keys, "RUNNER_IMAGE"), values)
 	if err != nil {
 		return err
 	}
@@ -74,14 +94,22 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) error {
 	if err := k.e.Exec.Run(ctx, system.Cmd{Name: "docker", Args: []string{"compose", "-f", shared, "up", "-d"}}); err != nil {
 		return err
 	}
-	k.e.Logf("==> Starting github-dind-%s and github-runner-%s", s.Name, s.Name)
-	if err := k.e.Exec.Run(ctx, k.compose(dir, "up", "-d")); err != nil {
+	k.e.Logf("==> Creating github-dind-%s and %s", s.Name, container(s.Name))
+	if err := k.e.Exec.Run(ctx, compose(dir, "up", "--no-start")); err != nil {
 		return err
 	}
-	k.e.Logf("Runner %s starting. Its log: docker logs -f github-runner-%s", s.Name, s.Name)
+	k.e.Logf("==> Starting the service that registers and starts %s for every job", s.Name)
+	log, err := service.Install(ctx, k.e, k.goos, s.Name)
+	if err != nil {
+		return err
+	}
+	k.e.Logf("Runner %s starting. Its log: docker logs -f %s; its service's: %s", s.Name, container(s.Name), log)
 	return nil
 }
 
 func (k *kind) Stop(ctx context.Context, name string) error {
-	return k.e.Exec.Run(ctx, k.compose(k.e.Dir(name), "down"))
+	if err := service.Remove(ctx, k.e, k.goos, name); err != nil {
+		return err
+	}
+	return k.e.Exec.Run(ctx, compose(k.e.Dir(name), "down"))
 }

@@ -13,7 +13,7 @@ import (
 	"text/template"
 
 	"github.com/Marceltov/github-runner/internal/runner"
-	"github.com/Marceltov/github-runner/internal/runner/macos"
+	"github.com/Marceltov/github-runner/internal/service"
 	"github.com/Marceltov/github-runner/internal/system"
 )
 
@@ -57,7 +57,7 @@ func Converge(ctx context.Context, e runner.Env, goos string, on, dindOnly bool)
 // state returns the installed entry (a crontab line, or the LaunchAgent's
 // plist) and the wanted one, each "" when absent.
 func state(ctx context.Context, e runner.Env, goos string, on, dindOnly bool) (string, string, error) {
-	exe := macos.StableExecutable(e.Executable)
+	exe := service.StableExecutable(e.Executable)
 	if goos == "darwin" {
 		cur, err := os.ReadFile(plistPath(e))
 		if err != nil && !os.IsNotExist(err) {

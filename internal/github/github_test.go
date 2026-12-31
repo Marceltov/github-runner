@@ -75,6 +75,25 @@ func TestRegistrationToken(t *testing.T) {
 	}
 }
 
+func TestRunnerGroupIDReadsEveryPage(t *testing.T) {
+	var base string
+	c := client(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			w.Write([]byte(`{"runner_groups":[{"id":5,"name":"deploy"}]}`))
+			return
+		}
+		w.Header().Set("Link", fmt.Sprintf(`<%s/orgs/o/actions/runner-groups?per_page=100&page=2>; rel="next"`, base))
+		w.Write([]byte(`{"runner_groups":[{"id":1,"name":"Default"}]}`))
+	})
+	base = c.BaseURL
+	if id, err := c.RunnerGroupID(context.Background(), org, "deploy"); err != nil || id != 5 {
+		t.Fatalf("%d %v", id, err)
+	}
+	if id, err := c.RunnerGroupID(context.Background(), org, "nope"); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Fatalf("%d %v", id, err)
+	}
+}
+
 func TestDeleteRunner(t *testing.T) {
 	called := false
 	c := client(t, func(w http.ResponseWriter, r *http.Request) {

@@ -25,7 +25,7 @@ func (c *Client) RunnerRelease(ctx context.Context, version, platform string) (R
 		TagName string `json:"tag_name"`
 		Body    string `json:"body"`
 	}
-	if _, err := c.do(ctx, "GET", path, nil, &r); err != nil {
+	if _, err := c.do(ctx, "GET", path, nil, nil, &r); err != nil {
 		return Release{}, err
 	}
 	v := strings.TrimPrefix(r.TagName, "v")

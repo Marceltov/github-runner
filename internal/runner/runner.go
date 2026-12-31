@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Marceltov/github-runner/internal/config"
 	"github.com/Marceltov/github-runner/internal/github"
@@ -47,6 +48,7 @@ type Env struct {
 	Home       string
 	Executable string // this program, as other programs should call it
 	UID        int
+	UnitDir    string // where systemd units go (Linux)
 	Hostname   string // prefix of every runner name
 }
 
@@ -164,11 +166,22 @@ func CommonEnv(kind string, s Spec) ([]string, map[string]string) {
 	}
 }
 
-// EphemeralValue is EPHEMERAL's value: empty unless set, because the Docker image
-// checks -n $EPHEMERAL.
+// EphemeralValue is EPHEMERAL's value: empty unless set.
 func (s Spec) EphemeralValue() string {
 	if s.Ephemeral {
 		return "true"
 	}
 	return ""
+}
+
+// Sleep waits d or until ctx ends.
+func Sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }

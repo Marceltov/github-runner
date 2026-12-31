@@ -3,6 +3,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -71,11 +72,19 @@ type RemoteRunner struct {
 	Status string `json:"status"`
 }
 
-func (c *Client) do(ctx context.Context, method, url string, s *Scope, out any) (*http.Response, error) {
+func (c *Client) do(ctx context.Context, method, url string, s *Scope, in, out any) (*http.Response, error) {
 	if strings.HasPrefix(url, "/") {
 		url = c.BaseURL + url
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	var reqBody io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		reqBody = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
 		return nil, err
 	}
@@ -106,22 +115,72 @@ var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 // ListRunners lists every runner of the scope, following pages.
 func (c *Client) ListRunners(ctx context.Context, s Scope) ([]RemoteRunner, error) {
 	var all []RemoteRunner
-	url := s.RunnersPath() + "?per_page=100"
+	err := c.pages(ctx, s, s.RunnersPath(), func(p page) { all = append(all, p.Runners...) })
+	return all, err
+}
+
+// page is one page of runners or of runner groups.
+type page struct {
+	Runners []RemoteRunner `json:"runners"`
+	Groups  []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"runner_groups"`
+}
+
+func (c *Client) pages(ctx context.Context, s Scope, path string, each func(page)) error {
+	url := path + "?per_page=100"
 	for url != "" {
-		var page struct {
-			Runners []RemoteRunner `json:"runners"`
-		}
-		resp, err := c.do(ctx, "GET", url, &s, &page)
+		var p page
+		resp, err := c.do(ctx, "GET", url, &s, nil, &p)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		all = append(all, page.Runners...)
+		each(p)
 		url = ""
 		if m := nextLink.FindStringSubmatch(resp.Header.Get("Link")); m != nil {
 			url = m[1]
 		}
 	}
-	return all, nil
+	return nil
+}
+
+// RunnerGroupID finds the organization's runner group called name. An unknown
+// name is an error: falling back to Default would open the runner to other
+// repositories. A repository has only the group 1.
+func (c *Client) RunnerGroupID(ctx context.Context, s Scope, name string) (int64, error) {
+	if !s.IsOrg() {
+		return 1, nil
+	}
+	var id int64
+	err := c.pages(ctx, s, "/orgs/"+s.Org+"/actions/runner-groups", func(p page) {
+		for _, g := range p.Groups {
+			if g.Name == name {
+				id = g.ID
+			}
+		}
+	})
+	if err == nil && id == 0 {
+		err = fmt.Errorf("the %s has no runner group %q", s, name)
+	}
+	return id, err
+}
+
+// JITConfig registers a runner for one job and returns the configuration it
+// starts with (run.sh --jitconfig). Unlike a registration token, it can't
+// register anything else. GitHub adds no labels of its own to such a runner.
+func (c *Client) JITConfig(ctx context.Context, s Scope, name string, group int64, labels []string, workDir string) (string, error) {
+	var out struct {
+		Config string `json:"encoded_jit_config"`
+	}
+	in := map[string]any{"name": name, "runner_group_id": group, "labels": labels, "work_folder": workDir}
+	if _, err := c.do(ctx, "POST", s.RunnersPath()+"/generate-jitconfig", &s, in, &out); err != nil {
+		return "", err
+	}
+	if out.Config == "" {
+		return "", fmt.Errorf("GitHub returned no just-in-time configuration for %s", name)
+	}
+	return out.Config, nil
 }
 
 // RegistrationToken gets a short-lived token for config.sh.
@@ -129,7 +188,7 @@ func (c *Client) RegistrationToken(ctx context.Context, s Scope) (string, error)
 	var out struct {
 		Token string `json:"token"`
 	}
-	if _, err := c.do(ctx, "POST", s.RunnersPath()+"/registration-token", &s, &out); err != nil {
+	if _, err := c.do(ctx, "POST", s.RunnersPath()+"/registration-token", &s, nil, &out); err != nil {
 		return "", err
 	}
 	return out.Token, nil
@@ -137,6 +196,6 @@ func (c *Client) RegistrationToken(ctx context.Context, s Scope) (string, error)
 
 // DeleteRunner removes a runner's registration.
 func (c *Client) DeleteRunner(ctx context.Context, s Scope, id int64) error {
-	_, err := c.do(ctx, "DELETE", fmt.Sprintf("%s/%d", s.RunnersPath(), id), &s, nil)
+	_, err := c.do(ctx, "DELETE", fmt.Sprintf("%s/%d", s.RunnersPath(), id), &s, nil, nil)
 	return err
 }

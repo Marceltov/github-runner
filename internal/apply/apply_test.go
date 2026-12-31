@@ -28,6 +28,7 @@ type fake struct {
 	mu      sync.Mutex
 	remote  []github.RemoteRunner
 	deleted []string
+	busy    bool // GitHub refuses to delete runners
 }
 
 func newFake(t *testing.T) *fake {
@@ -35,6 +36,10 @@ func newFake(t *testing.T) *fake {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.Method == http.MethodDelete && f.busy {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			return
+		}
 		if r.Method == http.MethodDelete {
 			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 			for i, x := range f.remote {
@@ -47,13 +52,17 @@ func newFake(t *testing.T) *fake {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/runner-groups") {
+			w.Write([]byte(`{"runner_groups":[{"id":1,"name":"Default"}]}`))
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{"total_count": len(f.remote), "runners": f.remote})
 	}))
 	t.Cleanup(srv.Close)
 	state := t.TempDir()
 	os.WriteFile(filepath.Join(state, "config.env"), []byte("GH_PAT=pat\nGH_PAT_B=patb\n"), 0o600)
 	f.env = runner.Env{
-		State: state, Exec: f.rec, Out: f.out, Home: t.TempDir(), Hostname: "h", UID: 501, Executable: "/usr/bin/github-runner",
+		State: state, Exec: f.rec, Out: f.out, Home: t.TempDir(), Hostname: "h", UID: 501, UnitDir: t.TempDir(), Executable: "/usr/bin/github-runner",
 		GitHub: func(token string) *github.Client {
 			c := github.New(token)
 			c.BaseURL = srv.URL
@@ -132,7 +141,7 @@ func TestApplyCheckChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range f.rec.Commands() {
-		if c != "crontab -l" {
+		if c != "crontab -l" && c != "systemctl show --property=Version" {
 			t.Fatalf("check ran %q", c)
 		}
 	}
@@ -225,7 +234,7 @@ func TestApplyRefusesMacOSRunnersOffMacOS(t *testing.T) {
 func TestApplyRetriesAFailedCreate(t *testing.T) {
 	f := newFake(t)
 	dir := f.env.Dir("h-a-01")
-	up := "docker compose -f " + filepath.Join(dir, "docker-compose.yaml") + " --env-file " + filepath.Join(dir, ".env") + " up -d"
+	up := "docker compose -f " + filepath.Join(dir, "docker-compose.yaml") + " --env-file " + filepath.Join(dir, ".env") + " up --no-start"
 	f.rec.Responses = map[string]system.Response{up: {Err: os.ErrPermission}}
 	m := f.file("runners:\n  - {name: a, kind: docker, org: o, labels: [docker]}\n")
 	if err := f.apply(m, false); err == nil || !strings.Contains(err.Error(), "create h-a-01") {
@@ -268,6 +277,76 @@ func TestApplyWarnsWhenTheFileListsNoRunners(t *testing.T) {
 		t.Fatalf("out:\n%s", f.out)
 	}
 	if err := f.apply(f.file(two), true); err != nil || strings.Contains(f.out.String(), "Warning") {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+}
+
+// A runner an older version made has the PAT in its container: apply replaces it.
+func TestApplyRecreatesRunnersMadeWithThePAT(t *testing.T) {
+	f := newFake(t)
+	m := f.file("runners:\n  - {name: a, kind: docker, org: o, labels: [docker]}\n")
+	if err := f.apply(m, false); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.env.Dir("h-a-01"), ".env")
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, []byte(strings.Replace(string(b), `"registration":"jit",`, "", 1)), 0o600)
+	f.remote = []github.RemoteRunner{{ID: 4, Name: "h-a-01", Status: "online"}}
+	if err := f.apply(m, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), `~ recreate h-a-01 (registration: (none) → "jit")`) || strings.Join(f.deleted, " ") != "h-a-01" {
+		t.Fatalf("deleted %q, out:\n%s", f.deleted, f.out)
+	}
+}
+
+// GitHub refuses to delete a runner it thinks is busy; the machine still gets
+// its runner back.
+func TestApplyRecreatesABusyRunner(t *testing.T) {
+	f := newFake(t)
+	if err := f.apply(f.file(two), false); err != nil {
+		t.Fatal(err)
+	}
+	f.remote, f.busy = []github.RemoteRunner{{ID: 4, Name: "h-a-01", Status: "online"}}, true
+	err := f.apply(f.file(strings.Replace(two, "[docker]", "[big]", 1)), false)
+	if err == nil || !strings.Contains(err.Error(), "recreate h-a-01") {
+		t.Fatalf("err %v", err)
+	}
+	env, _ := os.ReadFile(filepath.Join(f.env.Dir("h-a-01"), ".env"))
+	if !strings.Contains(string(env), "LABELS=big\n") {
+		t.Fatalf("not recreated: %q", env)
+	}
+}
+
+func TestApplyStopsBeforeChangesWhenTheGroupIsUnknown(t *testing.T) {
+	f := newFake(t)
+	err := f.apply(f.file("runners:\n  - {name: a, kind: docker, org: o, group: nope, labels: [docker]}\n"), false)
+	if err == nil || !strings.Contains(err.Error(), `no runner group "nope"`) || f.local() != "" {
+		t.Fatalf("err %v, local %q", err, f.local())
+	}
+}
+
+func TestApplyReplacesThePATInPlace(t *testing.T) {
+	f := newFake(t)
+	m := f.file(two)
+	if err := f.apply(m, false); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(f.env.State, "config.env"), []byte("GH_PAT=new\n"), 0o600)
+	n := len(f.rec.Commands())
+	if err := f.apply(m, false); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.env.Dir("h-a-01"), ".env")
+	env, _ := os.ReadFile(path)
+	st, _ := os.Stat(path)
+	if !strings.Contains(string(env), "ACCESS_TOKEN=new\n") || !strings.Contains(string(env), "LABELS=docker\n") || st.Mode().Perm() != 0o600 {
+		t.Fatalf(".env %v:\n%s", st.Mode(), env)
+	}
+	if got := f.rec.Commands()[n:]; len(got) != 0 {
+		t.Fatalf("ran %q", got)
+	}
+	if err := f.apply(m, false); err != nil || !strings.Contains(f.out.String(), "Nothing to change.") {
 		t.Fatalf("%v\n%s", err, f.out)
 	}
 }
