@@ -94,20 +94,6 @@ func newFixture(t *testing.T) *fixture {
 
 var spec = runner.Spec{Scope: github.Scope{Org: "o"}, Name: "h-xcode-01", Labels: "xcode", Group: "macos", Ephemeral: true, Token: "pat"}
 
-func TestStableExecutable(t *testing.T) {
-	cases := map[string]string{
-		"/opt/homebrew/Cellar/github-runner/0.1.0/bin/github-runner": "/opt/homebrew/bin/github-runner",
-		"/usr/local/Cellar/github-runner/0.2.0/bin/github-runner":    "/usr/local/bin/github-runner",
-		"/usr/local/bin/github-runner":                               "/usr/local/bin/github-runner",
-		"/opt/homebrew/Caskroom/github-runner/0.1.0/github-runner":   "/opt/homebrew/bin/github-runner",
-	}
-	for in, want := range cases {
-		if got := StableExecutable(in); got != want {
-			t.Errorf("StableExecutable(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestRegisterNeedsXcode(t *testing.T) {
 	f := newFixture(t)
 	f.rec.Responses = map[string]system.Response{"xcrun simctl": {Err: errors.New("xcrun: error: unable to find utility")}}

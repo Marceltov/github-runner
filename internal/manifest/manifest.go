@@ -194,11 +194,16 @@ func (f *File) Wanted(host string) ([]Wanted, error) {
 		if image == "" && e.Kind == "docker" {
 			image = docker.DefaultImage
 		}
-		settings, err := json.Marshal(map[string]any{
+		fields := map[string]any{
 			"kind": e.Kind, "org": e.Org, "repo": e.Repo, "labels": labels, "group": group,
 			"ephemeral": e.Ephemeral, "pat": pat, "image": image,
 			"runner_version": e.RunnerVersion, "simulator": e.Simulator,
-		})
+		}
+		if e.Kind == "docker" {
+			// Recreates the runners of versions that gave the container the PAT.
+			fields["registration"] = "jit"
+		}
+		settings, err := json.Marshal(fields)
 		if err != nil {
 			return nil, err
 		}

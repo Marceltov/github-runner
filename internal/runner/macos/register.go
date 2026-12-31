@@ -12,39 +12,27 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"text/template"
 	"time"
 
 	"github.com/Marceltov/github-runner/internal/config"
 	"github.com/Marceltov/github-runner/internal/runner"
+	"github.com/Marceltov/github-runner/internal/service"
 	"github.com/Marceltov/github-runner/internal/system"
 )
 
 var (
-	//go:embed templates/launchagent.plist.tmpl
-	plistTemplate string
 	//go:embed templates/hook.sh.tmpl
 	hookTemplate string
 
-	funcs = template.FuncMap{
-		"xml": func(s string) string {
-			var b bytes.Buffer
-			xml.EscapeText(&b, []byte(s))
-			return b.String()
-		},
-		"sh": shellQuote,
-	}
-	plistTmpl = template.Must(template.New("plist").Funcs(funcs).Parse(plistTemplate))
-	hookTmpl  = template.Must(template.New("hook").Funcs(funcs).Parse(hookTemplate))
+	hookTmpl = template.Must(template.New("hook").Funcs(template.FuncMap{"sh": shellQuote}).Parse(hookTemplate))
 )
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -75,25 +63,6 @@ func New(e runner.Env, version, simulator, goarch string) runner.Runner {
 
 func (k *kind) Kind() string { return "macos" }
 
-// A formula's Cellar/github-runner/<version>/bin/ or the cask's
-// Caskroom/github-runner/<version>/: both go with the next upgrade.
-var cellar = regexp.MustCompile(`^(.*)/(?:Cellar/github-runner/[^/]+/bin|Caskroom/github-runner/[^/]+)/github-runner$`)
-
-// StableExecutable turns a Homebrew Cellar or Caskroom path, which changes
-// with every upgrade, into the link Homebrew keeps in its bin directory.
-func StableExecutable(path string) string {
-	if m := cellar.FindStringSubmatch(path); m != nil {
-		return m[1] + "/bin/github-runner"
-	}
-	return path
-}
-
-func (k *kind) label(name string) string { return "com.github-runner." + name }
-
-func (k *kind) plistPath(name string) string {
-	return filepath.Join(k.e.Home, "Library", "LaunchAgents", k.label(name)+".plist")
-}
-
 // actions/runner runs a job hook and every `run:` step as `bash -e <path>`
 // without quoting the path (ScriptHandler.cs), and a step's script is written
 // into the work directory's _temp. Neither path may contain whitespace, and the
@@ -108,8 +77,6 @@ func hooksDir(home, name string) string {
 func workDir(home, name string) string {
 	return filepath.Join(home, ".local", "share", "github-runner", "work", name)
 }
-
-func (k *kind) domain() string { return fmt.Sprintf("gui/%d", k.e.UID) }
 
 // Preflight checks that Xcode's simulators are there, before GitHub is asked
 // for anything.
@@ -174,7 +141,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 	if err != nil {
 		return err
 	}
-	exe := StableExecutable(k.e.Executable)
+	exe := service.StableExecutable(k.e.Executable)
 	for _, event := range []string{"job-started", "job-completed"} {
 		var b bytes.Buffer
 		hookTmpl.Execute(&b, map[string]string{"Exe": exe, "Event": event, "State": k.e.State, "Name": s.Name})
@@ -186,33 +153,15 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 			return err
 		}
 	}
-	for _, d := range []string{work, filepath.Join(dir, "DerivedData"), filepath.Join(k.e.Home, "Library", "Logs")} {
+	for _, d := range []string{work, filepath.Join(dir, "DerivedData")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
 	}
 
-	log := filepath.Join(k.e.Home, "Library", "Logs", "github-runner-"+s.Name+".log")
-	var b bytes.Buffer
-	plistTmpl.Execute(&b, map[string]any{
-		"Label": k.label(s.Name),
-		"Args":  []string{exe, "run", "--state-dir", k.e.State, s.Name},
-		"Log":   log,
-	})
-	plist := k.plistPath(s.Name)
-	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(plist, b.Bytes(), 0o644); err != nil {
-		return err
-	}
-	k.e.Logf("==> Starting LaunchAgent %s", k.label(s.Name))
-	_, _ = k.e.Exec.Output(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", k.domain(), plist}}) // fails, noisily, when not loaded
-	if err := k.e.Exec.Run(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootstrap", k.domain(), plist}}); err != nil {
-		os.Remove(plist)
-		return err
-	}
-	if err := k.e.Exec.Run(ctx, system.Cmd{Name: "launchctl", Args: []string{"enable", k.domain() + "/" + k.label(s.Name)}}); err != nil {
+	k.e.Logf("==> Starting its LaunchAgent")
+	log, err := service.Install(ctx, k.e, "darwin", s.Name)
+	if err != nil {
 		return err
 	}
 	k.e.Logf("Runner %s starting (native macOS). Its log: %s", s.Name, log)
@@ -220,9 +169,7 @@ func (k *kind) Register(ctx context.Context, s runner.Spec) (err error) {
 }
 
 func (k *kind) Stop(ctx context.Context, name string) error {
-	plist := k.plistPath(name)
-	_, _ = k.e.Exec.Output(ctx, system.Cmd{Name: "launchctl", Args: []string{"bootout", k.domain(), plist}}) // fails, noisily, when not loaded
-	if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
+	if err := service.Remove(ctx, k.e, "darwin", name); err != nil {
 		return err
 	}
 	os.RemoveAll(workDir(k.e.Home, name))

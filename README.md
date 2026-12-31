@@ -30,7 +30,7 @@ Every file there is in `checksums.txt` and has a build provenance attestation
 
 ## Prerequisites
 
-- **Docker runners:** Docker Engine (Linux) or Docker Desktop (macOS). On Linux, run `github-runner` as root.
+- **Docker runners:** Docker Engine (Linux) or Docker Desktop (macOS). On Linux, run `github-runner` as root; it needs systemd.
 - **macOS runners:** Xcode, then `sudo xcodebuild -license accept` and `xcodebuild -runFirstLaunch`, and the simulator
   runtimes your jobs need.
 - **A fine-grained GitHub PAT** for the owner you register against:
@@ -152,6 +152,10 @@ Names get this machine's hostname as prefix, `<host>-<name>-NN`, so one file wor
 
 **Several organizations:** a fine-grained PAT covers one owner, so keep one variable per owner in `config.env`
 (`GH_PAT`, `GH_PAT_MYORG`, …) and name it in the entry with `pat: GH_PAT_MYORG`.
+
+**What a job can read:** the PAT stays on the host. A Docker runner's container gets a registration for one job and nothing
+that could register another runner. Its Docker-in-Docker is privileged, though: see
+[what stays open](DEPLOYMENT.md#what-a-job-can-read).
 
 **Disk:** each Docker runner's daemon keeps its own image cache; `prune: {schedule: true}` installs the hourly prune
 (cron on Linux, a LaunchAgent on macOS), `dind_only: true` leaves the host's own Docker alone. Details:

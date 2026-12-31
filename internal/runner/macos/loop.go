@@ -21,23 +21,10 @@ const (
 
 // Loop is what launchd runs for a macOS runner (`github-runner run <name>`):
 // register, run, and for an ephemeral runner register again after every job.
-// It does what the myoung34 image does inside a Docker runner.
 type Loop struct {
 	Env   runner.Env
 	Name  string
 	Sleep func(ctx context.Context, d time.Duration) error
-}
-
-// Sleep waits d or until ctx ends.
-func Sleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
 }
 
 func (l *Loop) logf(format string, args ...any) {
@@ -49,18 +36,18 @@ func (l *Loop) logf(format string, args ...any) {
 // launchd restarts it after its throttle instead of this spinning.
 func (l *Loop) Run(ctx context.Context) error {
 	dir := l.Env.Dir(l.Name)
-	env, err := config.ReadEnv(filepath.Join(dir, ".env"))
-	if err != nil {
-		return err
-	}
-	scope := runner.ScopeOf(env)
-	ephemeral := env["EPHEMERAL"] != ""
 	runnerDir := filepath.Join(dir, "runner")
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
+		// Read every time: apply replaces the PAT there without a restart.
+		env, err := config.ReadEnv(filepath.Join(dir, ".env"))
+		if err != nil {
+			return err
+		}
+		scope, ephemeral := runner.ScopeOf(env), env["EPHEMERAL"] != ""
 		// Register on every start: --replace takes over the name, and a
 		// registration GitHub dropped (offline for 14 days, deleted in the UI)
 		// comes back by itself.

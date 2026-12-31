@@ -25,6 +25,7 @@ import (
 	"github.com/Marceltov/github-runner/internal/naming"
 	"github.com/Marceltov/github-runner/internal/prune"
 	"github.com/Marceltov/github-runner/internal/runner"
+	"github.com/Marceltov/github-runner/internal/runner/docker"
 	"github.com/Marceltov/github-runner/internal/runner/macos"
 	"github.com/Marceltov/github-runner/internal/system"
 )
@@ -39,7 +40,7 @@ const usage = `usage: github-runner <command> [flags]
   apply <file> [--check]  make this machine's runners what the file says
                           (--check, --dry-run: print the changes, make none)
   list                    local runners and what GitHub says about them
-  run <name>              keep a macos runner registered and running (launchd runs this)
+  run <name>              keep a runner registered and running (launchd or systemd runs this)
   hook job-started|job-completed <name>
                           a macos runner's fresh simulator per job (the runner runs this)
   prune [--dind-only]     prune the Docker runners' disks (and the host's)
@@ -61,6 +62,7 @@ func main() {
 		Hostname:   naming.HostSlug(host),
 		Executable: exe,
 		UID:        os.Getuid(),
+		UnitDir:    "/etc/systemd/system",
 	}
 	os.Exit(run(ctx, os.Args[1:], e, os.Stdout, os.Stderr))
 }
@@ -226,13 +228,14 @@ func cmdRun(ctx context.Context, args []string, e runner.Env) error {
 		return err
 	}
 	finish()
-	if kind, err := runner.KindOf(e.Dir(name)); err != nil {
+	kind, err := runner.KindOf(e.Dir(name))
+	if err != nil {
 		return err
-	} else if kind != "macos" {
-		return fmt.Errorf("%s is not a macos runner (it is %s); Docker keeps Docker runners running", name, kind)
 	}
-	l := &macos.Loop{Env: e, Name: name, Sleep: macos.Sleep}
-	return l.Run(ctx)
+	if kind == "macos" {
+		return (&macos.Loop{Env: e, Name: name, Sleep: runner.Sleep}).Run(ctx)
+	}
+	return (&docker.Loop{Env: e, Name: name, GOARCH: runtime.GOARCH, Sleep: runner.Sleep}).Run(ctx)
 }
 
 func cmdHook(ctx context.Context, args []string, e runner.Env) error {

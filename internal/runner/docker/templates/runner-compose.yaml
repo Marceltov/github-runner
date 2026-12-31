@@ -45,22 +45,19 @@ services:
     image: ${RUNNER_IMAGE:-myoung34/github-runner:ubuntu-noble}
     container_name: github-runner-${RUNNER_NAME}
     hostname: runner-${RUNNER_NAME}
-    restart: unless-stopped
+    # Not unless-stopped: every start needs a new jitconfig, so the runner's
+    # service on the host (`github-runner run <name>`) starts it for each job.
+    restart: "no"
+    init: true
     depends_on:
       dind:
         condition: service_started
     environment:
-      ACCESS_TOKEN: ${ACCESS_TOKEN}
-      RUNNER_SCOPE: ${RUNNER_SCOPE}
-      ORG_NAME: ${ORG_NAME:-}
-      REPO_URL: ${REPO_URL:-}
-      RUNNER_NAME: ${RUNNER_NAME}
-      RUNNER_GROUP: ${RUNNER_GROUP:-Default}
-      LABELS: ${LABELS}
-      # Not under /tmp — see the note on the dind service's volume above.
-      RUNNER_WORKDIR: /runner/work
-      DISABLE_AUTO_UPDATE: "true"
-      START_DOCKER_SERVICE: "false"
+      # Never the PAT or a registration token, here, in a mount or in the
+      # command: a job is root in this container and can read all of them.
+      RUNNER_ALLOW_RUNASROOT: "1"
+      # Without it run.sh doesn't pass `docker stop` on to the runner.
+      RUNNER_MANUALLY_TRAP_SIG: "1"
       # MUST be the container name, not the compose service name. Every
       # runner pair is its own compose project but they all share the
       # external github_runner_network, and Compose registers the service
@@ -74,9 +71,6 @@ services:
       # sidecars' IPs. The container name is unique per runner, so this
       # can only ever reach this pair's own sidecar.
       DOCKER_HOST: tcp://github-dind-${RUNNER_NAME}:2375
-      # Must default to empty, not "false" — the image checks "-n $EPHEMERAL"
-      # (set to anything = ephemeral), not the value.
-      EPHEMERAL: ${EPHEMERAL:-}
       # Runs after every job (success or failure), before the runner goes
       # back to "Listening for Jobs". Force-clears every container/network
       # on this runner's own dind — see job-completed-hook.sh for why: dind
@@ -86,9 +80,20 @@ services:
       # would otherwise leave state a *later* job — of any workflow, on
       # this same slot — can collide with on a port or container name.
       ACTIONS_RUNNER_HOOK_JOB_COMPLETED: /runner-scripts/job-completed-hook.sh
+    # Not the image's own entrypoint, which registers with a PAT or a
+    # registration token. The jitconfig is this runner's registration for one
+    # job, nothing else. The container is started again for the next job, so the
+    # last one's registration goes first.
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        cd /actions-runner && rm -f .runner* .credentials*
+        exec ./run.sh --jitconfig "$$(cat /runner-scripts/jitconfig)"
     volumes:
+      # Only these files, never this directory: its .env holds the PAT.
       - ./data:/runner/work
       - ./job-completed-hook.sh:/runner-scripts/job-completed-hook.sh:ro
+      - ./jitconfig:/runner-scripts/jitconfig:ro
     networks:
       - github_runner_network
 

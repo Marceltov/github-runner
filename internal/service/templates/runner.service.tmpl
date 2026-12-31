@@ -1,0 +1,14 @@
+[Unit]
+Description=GitHub Actions runner {{.Name}}
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+# docker reads registry logins from the home directory; systemd sets no HOME for root.
+Environment={{quote (printf "HOME=%s" .Home)}}
+ExecStart={{range $i, $a := .Args}}{{if $i}} {{end}}{{quote $a}}{{end}}
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

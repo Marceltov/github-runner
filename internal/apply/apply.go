@@ -54,22 +54,35 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 	if err != nil {
 		return err
 	}
-	local := map[string]string{}
+	local, localPAT := map[string]string{}, map[string]string{}
 	for _, n := range names {
 		env, err := config.ReadEnv(filepath.Join(e.Dir(n), ".env"))
 		if err != nil {
 			return fmt.Errorf("%s: %w", n, err)
 		}
-		local[n] = env["SETTINGS"]
+		local[n], localPAT[n] = env["SETTINGS"], env["ACCESS_TOKEN"]
 	}
 	actions := Plan(local, wanted)
 
 	checked := map[string]bool{}
+	var newPAT []*manifest.Wanted // unchanged runners whose PAT was replaced in config.env
 	for _, a := range actions {
-		if (a.Op == OpCreate || a.Op == OpRecreate) && !checked[a.Want.Kind] {
+		if a.Op == OpKeep && localPAT[a.Name] != a.Want.Spec.Token {
+			newPAT = append(newPAT, a.Want)
+		}
+		if a.Op != OpCreate && a.Op != OpRecreate {
+			continue
+		}
+		if !checked[a.Want.Kind] {
 			checked[a.Want.Kind] = true
-			if err := kindFor(e, a.Want, goarch).Preflight(ctx); err != nil {
+			if err := kindFor(e, a.Want, goos, goarch).Preflight(ctx); err != nil {
 				return err
+			}
+		}
+		if group := a.Want.Spec.Scope.String() + " " + a.Want.Spec.Group; !checked[group] {
+			checked[group] = true
+			if _, err := e.GitHub(a.Want.Spec.Token).RunnerGroupID(ctx, a.Want.Spec.Scope, a.Want.Spec.Group); err != nil {
+				return fmt.Errorf("%s: %w", a.Name, err)
 			}
 		}
 	}
@@ -87,7 +100,7 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 	if len(wanted) == 0 && len(local) > 0 {
 		e.Logf("Warning: the file lists no runners: apply removes all %d runners here.", len(local))
 	}
-	if !printPlan(e, actions, leftovers, pruneChange) {
+	if !printPlan(e, actions, newPAT, leftovers, pruneChange) {
 		e.Logf("Nothing to change.")
 		return nil
 	}
@@ -101,7 +114,7 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 		}
 	}
 
-	stop := map[string]runner.Runner{"docker": docker.New(e, docker.DefaultImage), "macos": macos.New(e, "", "", goarch)}
+	stop := map[string]runner.Runner{"docker": docker.New(e, goos, docker.DefaultImage), "macos": macos.New(e, "", "", goarch)}
 	var errs []error
 	for _, a := range actions {
 		var err error
@@ -109,17 +122,29 @@ func Apply(ctx context.Context, e runner.Env, f *manifest.File, goos, goarch str
 		case OpRemove:
 			err = runner.Deregister(ctx, e, stop, a.Name)
 		case OpRecreate:
-			if err = runner.Deregister(ctx, e, stop, a.Name); err == nil {
-				err = kindFor(e, a.Want, goarch).Register(ctx, a.Want.Spec)
+			err = runner.Deregister(ctx, e, stop, a.Name)
+			if _, statErr := os.Stat(e.Dir(a.Name)); err != nil && os.IsNotExist(statErr) {
+				// Gone here, only GitHub kept the registration (it does while it
+				// thinks a job runs). Don't leave the machine without the runner.
+				errs = append(errs, fmt.Errorf("%s %s: %w", a.Op, a.Name, err))
+				err = nil
+			}
+			if err == nil {
+				err = kindFor(e, a.Want, goos, goarch).Register(ctx, a.Want.Spec)
 			}
 		case OpCreate:
-			err = kindFor(e, a.Want, goarch).Register(ctx, a.Want.Spec)
+			err = kindFor(e, a.Want, goos, goarch).Register(ctx, a.Want.Spec)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", a.Op, a.Name, err))
 			if a.Op != OpRemove {
 				cleanUp(ctx, e, stop, a.Name)
 			}
+		}
+	}
+	for _, w := range newPAT {
+		if err := config.SetEnv(filepath.Join(e.Dir(w.Name), ".env"), "ACCESS_TOKEN", w.Spec.Token); err != nil {
+			errs = append(errs, fmt.Errorf("replace the PAT of %s: %w", w.Name, err))
 		}
 	}
 	for _, l := range leftovers {
@@ -148,11 +173,11 @@ func cleanUp(ctx context.Context, e runner.Env, stop map[string]runner.Runner, n
 	}
 }
 
-func kindFor(e runner.Env, w *manifest.Wanted, goarch string) runner.Runner {
+func kindFor(e runner.Env, w *manifest.Wanted, goos, goarch string) runner.Runner {
 	if w.Kind == "macos" {
 		return macos.New(e, w.RunnerVersion, w.Simulator, goarch)
 	}
-	return docker.New(e, w.Image)
+	return docker.New(e, goos, w.Image)
 }
 
 func warnDefaultGroup(e runner.Env, w *manifest.Wanted) {
@@ -200,7 +225,7 @@ func findLeftovers(ctx context.Context, e runner.Env, wanted []manifest.Wanted, 
 }
 
 // printPlan prints what apply will do and reports whether there is anything.
-func printPlan(e runner.Env, actions []Action, leftovers []leftover, pruneChange string) bool {
+func printPlan(e runner.Env, actions []Action, newPAT []*manifest.Wanted, leftovers []leftover, pruneChange string) bool {
 	changed, kept := false, 0
 	for _, a := range actions {
 		switch a.Op {
@@ -214,6 +239,10 @@ func printPlan(e runner.Env, actions []Action, leftovers []leftover, pruneChange
 			kept++
 			continue
 		}
+		changed = true
+	}
+	for _, w := range newPAT {
+		e.Logf("  ~ replace the PAT of %s", w.Name)
 		changed = true
 	}
 	for _, l := range leftovers {

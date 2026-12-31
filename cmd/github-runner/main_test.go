@@ -26,13 +26,14 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	h := &harness{rec: &system.Recorder{}, state: t.TempDir()}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"runners": h.remote})
+		json.NewEncoder(w).Encode(map[string]any{"runners": h.remote, "runner_groups": []map[string]any{{"id": 1, "name": "Default"}}})
 	}))
 	t.Cleanup(srv.Close)
 	h.env = runner.Env{
 		Exec:     h.rec,
 		Home:     t.TempDir(),
 		Hostname: "h",
+		UnitDir:  t.TempDir(),
 		GitHub: func(token string) *github.Client {
 			c := github.New(token)
 			c.BaseURL = srv.URL
@@ -69,16 +70,13 @@ func TestListShowsMissing(t *testing.T) {
 	}
 }
 
-func TestRunNeedsAMacOSRunner(t *testing.T) {
+func TestRunNeedsALocalRunner(t *testing.T) {
 	h := newHarness(t)
 	if code, _, _ := h.run("run"); code != 2 {
 		t.Fatalf("no name: code %d", code)
 	}
-	dir := filepath.Join(h.state, "runners", "h-d")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, ".env"), []byte("RUNNER_KIND=docker\n"), 0o600)
-	if code, _, stderr := h.run("run", "h-d"); code != 1 || !strings.Contains(stderr, "not a macos runner") {
-		t.Fatalf("docker runner: code %d %q", code, stderr)
+	if code, _, _ := h.run("run", "h-d"); code != 1 {
+		t.Fatalf("unknown runner: code %d", code)
 	}
 }
 
